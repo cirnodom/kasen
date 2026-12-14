@@ -8,7 +8,7 @@ This repository currently contains one package, `kasen_handshake`: TLS 1.3 hands
 
 ## Layout
 
-- [`crates/kasen_handshake`](crates/kasen_handshake/README.md): the TLS 1.3 handshake for QUIC; depends on the `nitori_call`, `nitori_io`, `nitori_crypto` and `nitori_sync` packages of [nitori](https://github.com/opengensokyonet/nitori).
+- [`crates/kasen_handshake`](crates/kasen_handshake/README.md): the TLS 1.3 handshake for QUIC; depends on the `nitori_bytes`, `nitori_call`, `nitori_io`, `nitori_crypto` and `nitori_sync` packages of [nitori](https://github.com/opengensokyonet/nitori).
 
 ## Development
 

@@ -190,7 +190,7 @@ pub mod codec {
     };
     use alloc::vec::Vec;
     use bytes::{Buf, BufMut};
-    use nitori_io::SplitTo;
+    use nitori_bytes::SplitTo;
     use snafu::{ResultExt, Snafu};
 
     /// Reads a CertificateRequest message, header included.

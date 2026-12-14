@@ -52,7 +52,7 @@ operation. The contents of each message, once
 [`message::codec::read_handshake_message`] has collected it whole from its
 CRYPTO stream, are read and written by synchronous functions in the `codec`
 module of their type. The readers run on the bytes of a whole message, a
-[`bytes::Buf`] that splits with [`nitori_io::SplitTo`] such as `&[u8]` or
+[`bytes::Buf`] that splits with [`nitori_bytes::SplitTo`] such as `&[u8]` or
 `Bytes`, and their variable-length fields are pieces of those bytes, without
 copying; the writers write into a [`bytes::BufMut`] and write a message back
 byte for byte. `encoded_len` methods compute lengths without writing. A

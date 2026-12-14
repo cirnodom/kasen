@@ -7,7 +7,8 @@
 //! field is complete is an [`IncompleteError`]; the bytes that were there
 //! stay consumed.
 use bytes::Buf;
-use nitori_io::{SplitTo, error::IncompleteError};
+use nitori_bytes::SplitTo;
+use nitori_io::error::IncompleteError;
 
 /// The failure of a field of `expected` bytes, when `src` holds fewer;
 /// consumes what is left.

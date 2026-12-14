@@ -59,8 +59,9 @@ pub mod codec {
         width::Width,
     };
     use bytes::{Buf, BufMut};
+    use nitori_bytes::SplitTo;
     use nitori_crypto::SignatureScheme;
-    use nitori_io::{SplitTo, error::IncompleteError};
+    use nitori_io::error::IncompleteError;
     use snafu::{ResultExt, Snafu};
 
     /// Reads a CertificateVerify message, header included.

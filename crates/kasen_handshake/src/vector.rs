@@ -15,7 +15,8 @@ use crate::{
 };
 use bytes::{Buf, BufMut};
 use core::{num::NonZeroUsize, ops::RangeInclusive};
-use nitori_io::{SplitTo, error::IncompleteError};
+use nitori_bytes::SplitTo;
+use nitori_io::error::IncompleteError;
 use snafu::{ResultExt, Snafu};
 
 /// A length lies outside the range its field allows.

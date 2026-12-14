@@ -71,7 +71,8 @@ pub mod codec {
         width::Width,
     };
     use bytes::{Buf, BufMut};
-    use nitori_io::{SplitTo, error::IncompleteError};
+    use nitori_bytes::SplitTo;
+    use nitori_io::error::IncompleteError;
     use snafu::{ResultExt, Snafu};
 
     /// Reads the data of a `server_name` extension in a ClientHello or a

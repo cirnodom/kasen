@@ -221,7 +221,8 @@ pub mod codec {
     };
     use alloc::vec::Vec;
     use bytes::{Buf, BufMut};
-    use nitori_io::{SplitTo, error::IncompleteError};
+    use nitori_bytes::SplitTo;
+    use nitori_io::error::IncompleteError;
     use snafu::{ResultExt, Snafu};
 
     /// Reads the data of a `pre_shared_key` extension in a ClientHello.

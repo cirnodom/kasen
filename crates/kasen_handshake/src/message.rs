@@ -39,8 +39,9 @@ use crate::{
     width::Width,
 };
 use bytes::{Buf, Bytes};
+use nitori_bytes::SplitTo;
 use nitori_crypto::HashAlgorithm;
-use nitori_io::{SplitTo, error::IncompleteError};
+use nitori_io::error::IncompleteError;
 use snafu::{ResultExt, Snafu};
 
 pub mod certificate;

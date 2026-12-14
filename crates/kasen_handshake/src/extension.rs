@@ -35,7 +35,8 @@ use crate::{
 };
 use alloc::collections::BTreeSet;
 use bytes::Buf;
-use nitori_io::{SplitTo, error::IncompleteError};
+use nitori_bytes::SplitTo;
+use nitori_io::error::IncompleteError;
 use snafu::{ResultExt, Snafu};
 
 pub mod alpn;

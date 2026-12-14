@@ -42,7 +42,7 @@ pub mod codec {
         width::Width,
     };
     use bytes::{Buf, BufMut};
-    use nitori_io::SplitTo;
+    use nitori_bytes::SplitTo;
 
     /// Reads the data of a `cookie` extension.
     ///

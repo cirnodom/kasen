@@ -15,6 +15,7 @@ std = ["nitori_call/std", "nitori_io/std", "nitori_sync/std", "time/std"]
 [dependencies]
 bytes.workspace = true
 hashbrown.workspace = true
+nitori_bytes.workspace = true
 nitori_call.workspace = true
 nitori_crypto.workspace = true
 nitori_io.workspace = true

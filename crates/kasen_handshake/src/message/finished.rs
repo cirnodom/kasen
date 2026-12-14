@@ -39,8 +39,8 @@ pub mod codec {
         vector::write_header,
     };
     use bytes::{Buf, BufMut};
+    use nitori_bytes::SplitTo;
     use nitori_crypto::{Digest, DigestLengthMismatchError, HashAlgorithm};
-    use nitori_io::SplitTo;
     use snafu::{ResultExt, Snafu};
 
     /// Reads a Finished message, header included, whose verify_data is as
