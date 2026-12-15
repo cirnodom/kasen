@@ -10,7 +10,9 @@ protection.
 
 It builds without the standard library, with `alloc`. The default `std`
 feature adds `clock::SystemClock`, which reads the system's clock, and turns
-on the `std` features of `nitori_call`, `nitori_io` and `nitori_sync`.
+on the `std` features of `nitori_call`, `nitori_io` and `nitori_sync`. The
+repository checks it on `x86_64-unknown-none`, a target without the standard
+library that has 64-bit atomics.
 
 ## Modules
 

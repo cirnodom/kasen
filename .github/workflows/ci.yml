@@ -19,18 +19,8 @@ jobs:
         run: |
           rustup show
           rustc --version --verbose
-      - name: Fetch dependency sources
+          python3 --version
+      - name: Fetch dependencies
         run: cargo fetch --locked
-      - name: Format and lint
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - name: Check the package without the standard library
-        run: cargo clippy --locked -p kasen_handshake --target x86_64-unknown-none --no-default-features -- -D warnings
-      - name: Test workspace and documentation
-        run: |
-          cargo test --locked --workspace --all-targets
-          cargo test --locked --workspace --all-targets --all-features
-          cargo test --locked --workspace --doc
-          cargo test --locked --workspace --doc --all-features
+      - name: Run all checks
+        run: scripts/check.sh
