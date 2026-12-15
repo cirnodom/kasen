@@ -12,6 +12,18 @@ Each package documents itself in its crate documentation; `cargo doc --workspace
 | --- | --- | --- |
 | [`crates/kasen_handshake`](crates/kasen_handshake/README.md) | The TLS 1.3 handshake for QUIC. | yes |
 
+## Specifications
+
+| Specification | Status | Packages | Notes |
+| --- | --- | --- | --- |
+| [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066) TLS Extensions: Extension Definitions | Implemented | `kasen_handshake` | Only the `server_name` extension (section 3). |
+| [RFC 6962](https://www.rfc-editor.org/rfc/rfc6962) Certificate Transparency | Implemented | `kasen_handshake` | The `signed_certificate_timestamp` extension and the checking of embedded SCTs; no log client. |
+| [RFC 7250](https://www.rfc-editor.org/rfc/rfc7250) Raw Public Keys in TLS | Implemented | `kasen_handshake` | |
+| [RFC 7301](https://www.rfc-editor.org/rfc/rfc7301) TLS Application-Layer Protocol Negotiation Extension | Implemented | `kasen_handshake` | |
+| [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001) Using TLS to Secure QUIC | Implemented | `kasen_handshake` | The TLS side: handshake messages in CRYPTO streams and the secrets handed to packet protection; packet protection itself is not in this repository. |
+| [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846) The Transport Layer Security (TLS) Protocol Version 1.3 | In progress | `kasen_handshake` | Handshake messages, key schedule, PSK resumption and 0-RTT, and the server and client handshake engines; no client authentication with certificates. |
+| [RFC 9849](https://www.rfc-editor.org/rfc/rfc9849) TLS Encrypted Client Hello | In progress | `kasen_handshake` | The `encrypted_client_hello` extension, the `ech_required` alert and a server interface for layers opened outside the engine; the engines do not open encrypted ClientHello layers themselves. |
+
 ## Development
 
 Install [rustup](https://rustup.rs/). The repository pins `nightly-2026-11-25` with rustfmt, Clippy and the `x86_64-unknown-none` target in `rust-toolchain.toml`. Run commands from the repository root so rustup selects this toolchain. Nightly language features are required. Packages remain unpublished (`publish = false`). `nitori_crypto_aws_lc`, a development dependency, also needs a C compiler and CMake. The `no_std` package is checked on `x86_64-unknown-none`.
