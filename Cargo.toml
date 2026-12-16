@@ -11,12 +11,12 @@ license = "Apache-2.0 OR MIT"
 [workspace.dependencies]
 bytes = { version = "1.12.1", default-features = false }
 hashbrown = { version = "0.17.1", default-features = false }
-nitori_bytes = { git = "https://github.com/opengensokyonet/nitori", rev = "df24f009bd6a89c0cb1d8d5a7c8627b760b541f5" }
-nitori_call = { git = "https://github.com/opengensokyonet/nitori", rev = "df24f009bd6a89c0cb1d8d5a7c8627b760b541f5", default-features = false }
-nitori_crypto = { git = "https://github.com/opengensokyonet/nitori", rev = "df24f009bd6a89c0cb1d8d5a7c8627b760b541f5" }
-nitori_crypto_aws_lc = { git = "https://github.com/opengensokyonet/nitori", rev = "df24f009bd6a89c0cb1d8d5a7c8627b760b541f5" }
-nitori_io = { git = "https://github.com/opengensokyonet/nitori", rev = "df24f009bd6a89c0cb1d8d5a7c8627b760b541f5", default-features = false }
-nitori_sync = { git = "https://github.com/opengensokyonet/nitori", rev = "df24f009bd6a89c0cb1d8d5a7c8627b760b541f5", default-features = false }
+nitori_bytes = { git = "https://github.com/opengensokyonet/nitori", rev = "275dfafc6a54ddab9804b7b5b838acd12e45edb1" }
+nitori_call = { git = "https://github.com/opengensokyonet/nitori", rev = "275dfafc6a54ddab9804b7b5b838acd12e45edb1", default-features = false }
+nitori_crypto = { git = "https://github.com/opengensokyonet/nitori", rev = "275dfafc6a54ddab9804b7b5b838acd12e45edb1" }
+nitori_crypto_aws_lc = { git = "https://github.com/opengensokyonet/nitori", rev = "275dfafc6a54ddab9804b7b5b838acd12e45edb1" }
+nitori_io = { git = "https://github.com/opengensokyonet/nitori", rev = "275dfafc6a54ddab9804b7b5b838acd12e45edb1", default-features = false }
+nitori_sync = { git = "https://github.com/opengensokyonet/nitori", rev = "275dfafc6a54ddab9804b7b5b838acd12e45edb1", default-features = false }
 rustls = { version = "0.23.46", default-features = false, features = ["std", "aws_lc_rs"] }
 rustls-pki-types = { version = "1.15.1", default-features = false, features = ["alloc"] }
 rustls-webpki = { version = "0.103.16", default-features = false, features = ["alloc"] }
