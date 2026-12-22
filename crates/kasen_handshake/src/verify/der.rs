@@ -91,10 +91,23 @@ impl<'a> Reader<'a> {
         }
         let header = bytes.len() - after_len.len();
         let (encoded, rest) = bytes.split_at(header + len);
+        let contents = &encoded[header..];
+        let valid = match tag {
+            // At least one octet, and the first is needed for the value or
+            // its sign (X.690 §8.3).
+            INTEGER => !matches!(
+                contents,
+                [] | [0x00, 0x00..=0x7f, ..] | [0xff, 0x80..=0xff, ..]
+            ),
+            _ => true,
+        };
+        if !valid {
+            return Err(MalformedDerError);
+        }
         self.rest = rest;
         Ok(Element {
             tag,
-            contents: &encoded[header..],
+            contents,
             encoded,
         })
     }
@@ -228,7 +241,8 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        Element, GENERALIZED_TIME, MalformedDerError, Reader, SEQUENCE, UTC_TIME, read_time, wrap,
+        Element, GENERALIZED_TIME, INTEGER, MalformedDerError, Reader, SEQUENCE, UTC_TIME,
+        read_time, wrap,
     };
     use time::UtcDateTime;
 
@@ -272,6 +286,38 @@ mod tests {
         }
         assert!(Reader::new(&[0x02, 0x00]).expect(SEQUENCE).is_err());
         assert!(Reader::single(&[0x30, 0x00, 0x30, 0x00], SEQUENCE).is_err());
+    }
+
+    /// Whether an element of `tag` with `contents` is read.
+    fn is_read(tag: u8, contents: &[u8]) -> bool {
+        Reader::new(&wrap(tag, contents)).read().is_ok()
+    }
+
+    #[test]
+    fn integers_are_read_in_their_shortest_form_only() {
+        for contents in [
+            &[0x00][..],
+            &[0x7f],
+            &[0x80],
+            &[0xff],
+            &[0x00, 0x80],
+            &[0x00, 0xff, 0x00],
+            &[0xff, 0x7f],
+            &[0x01, 0x00],
+        ] {
+            assert!(is_read(INTEGER, contents), "{contents:02x?}");
+        }
+        for contents in [
+            &[][..],
+            &[0x00, 0x00],
+            &[0x00, 0x7f],
+            &[0x00, 0x00, 0x80],
+            &[0xff, 0x80],
+            &[0xff, 0xff],
+            &[0xff, 0x80, 0x00],
+        ] {
+            assert!(!is_read(INTEGER, contents), "{contents:02x?}");
+        }
     }
 
     /// Whether an element whose length is written as `length` is read, with

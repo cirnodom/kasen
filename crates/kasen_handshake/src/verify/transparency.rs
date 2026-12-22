@@ -576,3 +576,53 @@ fn vector(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let len = usize::from(u16::from_be_bytes(*len));
     (rest.len() >= len).then(|| rest.split_at(len))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Leaf, SCT_LIST};
+    use crate::verify::der::{self, MalformedDerError, wrap};
+
+    /// A certificate with `serial` as the contents of its serial number.
+    fn certificate(serial: &[u8]) -> Vec<u8> {
+        let validity = [
+            wrap(der::UTC_TIME, b"260929000000Z"),
+            wrap(der::UTC_TIME, b"261228000000Z"),
+        ]
+        .concat();
+        let sct_list = [
+            wrap(der::OBJECT_IDENTIFIER, SCT_LIST),
+            wrap(der::OCTET_STRING, &wrap(der::OCTET_STRING, b"scts")),
+        ]
+        .concat();
+        let extensions = wrap(der::SEQUENCE, &wrap(der::SEQUENCE, &sct_list));
+        let tbs = [
+            wrap(der::INTEGER, serial),
+            // The signature algorithm and the issuer, not read.
+            wrap(der::SEQUENCE, &[]),
+            wrap(der::SEQUENCE, &[]),
+            wrap(der::SEQUENCE, &validity),
+            // The subject and its key, not read.
+            wrap(der::SEQUENCE, &[]),
+            wrap(der::SEQUENCE, &[]),
+            wrap(0xa3, &extensions),
+        ]
+        .concat();
+        wrap(der::SEQUENCE, &wrap(der::SEQUENCE, &tbs))
+    }
+
+    #[test]
+    fn a_serial_number_is_read_in_its_shortest_form_only() {
+        // Zero and negative numbers are DER, and in use (RFC 5280 §4.1.2.2).
+        for serial in [&[0x01][..], &[0x00, 0x80], &[0x00], &[0x80]] {
+            let certificate = certificate(serial);
+            let leaf = Leaf::parse(&certificate).unwrap();
+            assert_eq!(leaf.timestamps, Some(&b"scts"[..]));
+        }
+        for serial in [&[][..], &[0x00, 0x01], &[0xff, 0x80]] {
+            assert_eq!(
+                Leaf::parse(&certificate(serial)).err(),
+                Some(MalformedDerError)
+            );
+        }
+    }
+}
