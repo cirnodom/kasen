@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use snafu::Snafu;
 use time::UtcDateTime;
 
-/// DER that does not have the expected structure.
+/// Bytes that are not DER, or DER that does not have the expected structure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 #[snafu(display("malformed DER"))]
 pub struct MalformedDerError;
@@ -73,9 +73,14 @@ impl<'a> Reader<'a> {
                 }
                 let (len_bytes, rest) = after_len.split_at(count);
                 after_len = rest;
-                len_bytes
+                let len = len_bytes
                     .iter()
-                    .fold(0, |len, &byte| (len << 8) | usize::from(byte))
+                    .fold(0, |len, &byte| (len << 8) | usize::from(byte));
+                // DER writes a length in the fewest octets (X.690 §10.1).
+                if len < 0x80 || len_bytes[0] == 0 {
+                    return Err(MalformedDerError);
+                }
+                len
             }
             // Indefinite lengths are not DER, and longer lengths do not fit
             // a handshake message.
@@ -267,6 +272,52 @@ mod tests {
         }
         assert!(Reader::new(&[0x02, 0x00]).expect(SEQUENCE).is_err());
         assert!(Reader::single(&[0x30, 0x00, 0x30, 0x00], SEQUENCE).is_err());
+    }
+
+    /// Whether an element whose length is written as `length` is read, with
+    /// `len` bytes of contents.
+    fn length_is_read(length: &[u8], len: usize) -> bool {
+        let mut encoded = vec![SEQUENCE];
+        encoded.extend_from_slice(length);
+        encoded.resize(encoded.len() + len, 0xab);
+        match Reader::single(&encoded, SEQUENCE) {
+            Ok(contents) => {
+                assert_eq!(contents.len(), len);
+                true
+            }
+            Err(MalformedDerError) => false,
+        }
+    }
+
+    #[test]
+    fn lengths_are_read_in_their_shortest_form_only() {
+        for (length, len) in [
+            (&[0x00][..], 0),
+            (&[0x7f], 0x7f),
+            (&[0x81, 0x80], 0x80),
+            (&[0x81, 0xff], 0xff),
+            (&[0x82, 0x01, 0x00], 0x100),
+            (&[0x82, 0xff, 0xff], 0xffff),
+            (&[0x83, 0x01, 0x00, 0x00], 0x1_0000),
+            (&[0x83, 0xff, 0xff, 0xff], 0xff_ffff),
+        ] {
+            assert!(length_is_read(length, len), "{length:02x?}");
+        }
+        for (length, len) in [
+            (&[0x81, 0x00][..], 0),
+            (&[0x81, 0x7f], 0x7f),
+            (&[0x82, 0x00, 0x00], 0),
+            (&[0x82, 0x00, 0x7f], 0x7f),
+            (&[0x82, 0x00, 0x80], 0x80),
+            (&[0x82, 0x00, 0xff], 0xff),
+            (&[0x83, 0x00, 0x00, 0x00], 0),
+            (&[0x83, 0x00, 0x00, 0x7f], 0x7f),
+            (&[0x83, 0x00, 0x00, 0xff], 0xff),
+            (&[0x83, 0x00, 0x01, 0x00], 0x100),
+            (&[0x83, 0x00, 0xff, 0xff], 0xffff),
+        ] {
+            assert!(!length_is_read(length, len), "{length:02x?}");
+        }
     }
 
     #[test]

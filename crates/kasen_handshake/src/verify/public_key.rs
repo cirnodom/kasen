@@ -227,6 +227,29 @@ mod tests {
     }
 
     #[test]
+    fn a_key_with_a_longer_length_than_needed_is_malformed() {
+        let malformed = InvalidPublicKeyError::Malformed {
+            source: MalformedDerError,
+        };
+        let algorithm = [0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70];
+        // The length of the whole, then that of the bit string.
+        for (outer, inner) in [
+            (&[0x81, 0x2a][..], &[0x21][..]),
+            (&[0x82, 0x00, 0x2a], &[0x21]),
+            (&[0x2b], &[0x81, 0x21]),
+        ] {
+            let mut spki = vec![0x30];
+            spki.extend_from_slice(outer);
+            spki.extend_from_slice(&algorithm);
+            spki.push(0x03);
+            spki.extend_from_slice(inner);
+            spki.push(0x00);
+            spki.extend_from_slice(&[7; 32]);
+            assert_eq!(SubjectPublicKey::from_spki(&spki).unwrap_err(), malformed);
+        }
+    }
+
+    #[test]
     fn other_keys_are_rejected() {
         // Ed448, 1.3.101.113.
         let ed448 = [
