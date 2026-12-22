@@ -9,7 +9,7 @@ use crate::{
     crypto::TlsCrypto,
     engine::{
         CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, HandshakeError, ResumptionScope,
-        encode, split_read, split_write,
+        encode, split_write,
     },
     extension::{OpaqueData, key_share::KeyShareEntry},
     key_log::{KeyLog, KeyLogLabel},
@@ -65,7 +65,7 @@ where
 {
     read_expected_handshake_message(host, limits, hash, expected)
         .await
-        .map_err(|error| match split_read(error) {
+        .map_err(|error| match error.split_host_error() {
             Ok(source) => alert(ServerAlertError::Message { source }),
             Err(error) => HandshakeError::Transport {
                 source: W::convert_read_error(error),

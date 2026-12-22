@@ -548,22 +548,20 @@ fn client_hello_key_covers_only_authenticated_prefix_excluding_binders() {
 
     // Produce a 0-RTT ClientHello from the client engine.
     let mut client_wire = Wire::new();
-    let mut client = pin!(LentCall::<ClientSide, _>::new(WriteClientHelloStep::new(
+    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
         client_handshake!(&endpoints, "example.com")
     )));
     let mut cside = pin!(Pin::new(&mut client_wire.client).view());
-    let Poll::Ready(ControlFlow::Break(Ok((offered, _)))) = client
+    let Poll::Ready(ControlFlow::Continue(ClientEvent::EarlyDataOffered(_))) = client
         .as_mut()
         .poll_with_views(cside.as_mut(), &mut Context::from_waker(Waker::noop()))
     else {
         panic!("client hello not written");
     };
-    assert!(offered.is_some());
     let base_ch =
         core::mem::take(&mut client_wire.client.output.levels[index(CryptoLevel::Initial)]);
 
-    // Run two ClientHellos with two PSK identities through the server's
-    // `write_server_hello` step, differing only in the second (unauthenticated)
+    // Run two ClientHellos with two PSK identities through the server, differing only in the second (unauthenticated)
     // binder.
     for binder2_byte in [0xaa_u8, 0x55_u8] {
         let mut ch_bytes = base_ch.clone();
@@ -571,13 +569,6 @@ fn client_hello_key_covers_only_authenticated_prefix_excluding_binders() {
 
         let mut wire = Wire::new();
         wire.server.input.levels[index(CryptoLevel::Initial)].extend(ch_bytes);
-
-        let mut read = pin!(LentCall::<ServerSide, _>::new(ReadFirstClientHello::new(
-            MessageLimits::default(),
-        )));
-        let Poll::Ready(ControlFlow::Break(Ok(first))) = poll_server!(read, &mut wire) else {
-            panic!("failed to read ClientHello");
-        };
 
         let identity = CertifiedKey::new(vec![Bytes::from(pki::leaf())], pki::key(2)).unwrap();
         let server = ServerHandshake::new(
@@ -599,13 +590,14 @@ fn client_hello_key_covers_only_authenticated_prefix_excluding_binders() {
             (),
             ServerHandshakeSettings::default(),
         );
-        let mut step = pin!(LentCall::<ServerSide, _>::new(WriteServerHelloStep::new(
-            server, first,
+        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+            server,
+            MessageLimits::default()
         )));
-        let Poll::Ready(ControlFlow::Break(Ok(ServerHelloWriteOutcome::ServerHello(written, _)))) =
-            poll_server!(step, &mut wire)
+        let Poll::Ready(ControlFlow::Continue(steps::ServerEvent::ServerHelloWritten(written))) =
+            poll_server!(server, &mut wire)
         else {
-            panic!("write_server_hello failed");
+            panic!("the ServerHello is not written");
         };
         assert!(written.zero_rtt.is_some());
     }

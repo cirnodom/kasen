@@ -651,6 +651,8 @@ impl<C: TlsCrypto + Clone> CheckedHelloRetryRequest<C> {
             }
             RetryChange::Cookie(cookie) => Some(cookie),
         };
+        // A PSK may leave the ClientHello only for its hash (RFC 9846 §4.2.2),
+        // so a ticket that expired since the first one stays.
         let ticket = ticket.filter(|offered| offered.hash.algorithm() == suite.hash().algorithm());
         let psk = ticket.as_ref().map(|offered| (offered, false));
         let hello = kept.hello(cookie.as_ref(), psk, clock)?;

@@ -1,8 +1,9 @@
 //! The security checks of a client's handshake, as separate items.
 //!
-//! A handshake function, the engine's steps or one written outside this
-//! crate, sends and receives the messages; the items here decide whether
-//! what was received may be used. Each takes what an earlier one returned:
+//! A handshake function, [`client::handshake`](fn@crate::client::handshake)
+//! or one written outside this crate, or the engine's steps, sends and
+//! receives the messages; the items here decide whether what was received may
+//! be used. Each takes what an earlier one returned:
 //! the states have private fields and only the checks construct them, so
 //! what a step needs cannot be had without running the check.
 //!
@@ -26,6 +27,22 @@
 //! checked by the key schedule
 //! ([`Authenticated::server_finished`](crate::schedule::Authenticated::server_finished)).
 //! The key schedule is also public on its own, without any of these checks.
+//!
+//! What the types do not hold a handshake function to, and what goes wrong
+//! without it:
+//!
+//! - read only the messages expected next, with
+//!   [`read_expected_handshake_message`](crate::message::codec::read_expected_handshake_message):
+//!   others fail later, with another alert;
+//! - give [`client_hello`](client_hello::client_hello) a ticket of the same
+//!   target and resumption scope only;
+//! - stop 0-RTT at a HelloRetryRequest and when EncryptedExtensions reject it;
+//! - give the connection the server's transport parameters;
+//! - hand over the keys of a level before moving to it, and move to 1-RTT
+//!   after the handshake, which is when the connection finds bytes left at the
+//!   level before (RFC 9001 §4.1.3);
+//! - keep the time of authentication of a resumed session in its new tickets,
+//!   as [`TicketOrigin`](new_session_ticket::TicketOrigin) takes it.
 
 use crate::{alert::AlertDescription, extension::ExtensionType};
 use alloc::collections::BTreeSet;

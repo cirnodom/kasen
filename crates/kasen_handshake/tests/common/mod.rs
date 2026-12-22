@@ -4,6 +4,8 @@
 pub mod backend;
 #[allow(dead_code)]
 pub mod pki;
+#[allow(dead_code)]
+pub mod random;
 pub mod rfc8448;
 #[allow(dead_code)]
 pub mod steps;

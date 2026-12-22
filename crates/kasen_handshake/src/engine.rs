@@ -36,17 +36,13 @@
 use crate::{
     alert::{AlertDescription, CallsForAlert},
     extension::early_data::MaxEarlyDataSize,
-    message::{LegacySessionId, codec::ReadHandshakeMessageError},
+    message::LegacySessionId,
 };
 use alloc::vec::Vec;
 use bytes::Bytes;
 use core::pin::Pin;
 use nitori_call::capability;
-use nitori_io::{
-    Read, Write,
-    calls::{ReadArrayError, WriteAllError},
-    error::WriteZeroError,
-};
+use nitori_io::{Read, Write, calls::WriteAllError, error::WriteZeroError};
 use snafu::Snafu;
 
 /// An encryption level that carries CRYPTO frames: Initial, Handshake or
@@ -326,33 +322,6 @@ impl LegacySessionIdError {
     pub const fn session_id(&self) -> &LegacySessionId {
         &self.session_id
     }
-}
-
-/// Splits a failure to read a handshake message into the part that calls
-/// for an alert and the receiver's own failure.
-pub(crate) fn split_read<E>(
-    error: ReadHandshakeMessageError<E>,
-) -> Result<ReadHandshakeMessageError<!>, E> {
-    fn array<E>(error: ReadArrayError<E>) -> Result<ReadArrayError<!>, E> {
-        match error {
-            ReadArrayError::Incomplete { source } => Ok(ReadArrayError::Incomplete { source }),
-            ReadArrayError::Receiver { source, .. } => Err(source),
-        }
-    }
-    Ok(match error {
-        ReadHandshakeMessageError::Header { source } => ReadHandshakeMessageError::Header {
-            source: array(source)?,
-        },
-        ReadHandshakeMessageError::Body { source } => ReadHandshakeMessageError::Body {
-            source: array(source)?,
-        },
-        ReadHandshakeMessageError::Unexpected { source } => {
-            ReadHandshakeMessageError::Unexpected { source }
-        }
-        ReadHandshakeMessageError::TooLong { source } => {
-            ReadHandshakeMessageError::TooLong { source }
-        }
-    })
 }
 
 /// Splits a failure to write into the sink that stopped and the receiver's

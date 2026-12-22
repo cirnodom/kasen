@@ -6,6 +6,7 @@
 //! `alert` method.
 
 use crate::code_point::code_point;
+use alloc::sync::Arc;
 
 code_point! {
     /// An AlertDescription code point (RFC 9846 §6).
@@ -78,6 +79,13 @@ code_point! {
 pub trait CallsForAlert {
     /// The alert the failure calls for.
     fn alert(&self) -> AlertDescription;
+}
+
+/// The alert of the shared failure.
+impl<F: CallsForAlert + ?Sized> CallsForAlert for Arc<F> {
+    fn alert(&self) -> AlertDescription {
+        (**self).alert()
+    }
 }
 
 impl CallsForAlert for ! {

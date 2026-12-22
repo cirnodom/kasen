@@ -180,5 +180,41 @@ fn a_client_that_does_not_name_psk_dhe_ke_gets_no_tickets() {
             tickets,
             "psk_modes {psk_modes}"
         );
+        // The handshake is over at its own level, tickets or not.
+        assert_eq!(wire.server.input.current, CryptoLevel::OneRtt);
+        assert_eq!(wire.server.output.current, CryptoLevel::OneRtt);
+    }
+}
+
+/// RFC 9001 §4.1.3: bytes left at Handshake end the connection, also when
+/// there is no ticket to issue.
+#[test]
+fn bytes_after_the_clients_finished_fail_through_the_connection() {
+    for psk_modes in [true, false] {
+        let endpoints = Endpoints::new();
+        let mut wire = Wire::new();
+        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+            server_handshake!(&endpoints),
+            MessageLimits::default()
+        )));
+        let mut client = ScriptedClient::new(psk_modes);
+        let run = run(
+            &mut wire,
+            |wire| poll_server!(server, wire),
+            |wire| client.poll(wire),
+            |from, level, bytes: &mut Vec<u8>| {
+                if from == Sender::Client && level == CryptoLevel::Handshake {
+                    bytes.push(HandshakeType::FINISHED.get());
+                }
+            },
+        );
+        let Some(Err(error)) = run.server_end else {
+            panic!("the server did not fail: psk_modes {psk_modes}")
+        };
+        assert_eq!(
+            error.transport(),
+            Some(&Fault::Unread(CryptoLevel::Handshake)),
+            "psk_modes {psk_modes}"
+        );
     }
 }

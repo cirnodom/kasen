@@ -1,7 +1,7 @@
 # kasen_handshake
 
-TLS 1.3 handshake messages, extensions, key schedule and handshake
-engines for QUIC.
+TLS 1.3 handshake messages, extensions, key schedule and handshakes for
+QUIC.
 
 The baseline is TLS 1.3 ([RFC 9846]) as QUIC version 1 uses it
 ([RFC 9001]): handshake messages travel in CRYPTO frames, without the
@@ -33,10 +33,15 @@ library that has 64-bit atomics.
   rustls-webpki and Certificate Transparency.
 - [`server`], [`client`]: the capabilities each role's handshake
   consults, such as the choice of parameters and what a ClientHello
-  offers, with implementations for plain Web connections, and each
-  role's handshake engine, [`server::engine`] and [`client::engine`].
-- [`engine`]: what the two engines share: the CRYPTO streams they read
-  and write at the current encryption level, and how a handshake fails.
+  offers, with implementations for plain Web connections; each role's
+  handshake as one function, [`server::handshake`](fn@server::handshake)
+  and [`client::handshake`](fn@client::handshake), and as an engine of
+  steps, [`server::engine`] and [`client::engine`]; and the checks both
+  make.
+- [`handshake`]: what the two functions share: what they ask of the host,
+  and how they end.
+- [`engine`]: the CRYPTO streams a handshake reads and writes at the
+  current encryption level, and how it fails.
 
 ## Messages
 
@@ -77,6 +82,27 @@ The chain derives, over a backend with the capabilities of `nitori_crypto`:
 - the 0-RTT secrets;
 - the exporter and the PSKs of tickets.
 
+## Handshake functions
+
+[`server::handshake`](fn@server::handshake) runs a server's handshake to the
+last session ticket it issues, and [`client::handshake`](fn@client::handshake) a
+client's, which goes on to keep the tickets it receives until the connection
+closes. Each takes the connection, lent on every poll, and a configuration of
+the backend, the role's capabilities and the host's observers. The connection
+gets the keys of a level before the handshake moves to it, each once the
+messages that must precede it are written or checked.
+
+Before anything is read or written, the function checks what the host set up:
+whether the receive windows hold the longest message the limits allow, whether
+the first ClientHello can still be had, and whether there is something to
+offer. A mistake gives the connection and the configuration back. Every later
+failure closes the connection.
+
+The functions are written with public items alone: the messages, the checks in
+[`server::hello`], [`server::selection`], [`server::resumption`] and
+[`client::checks`], and the key schedule. A handshake that needs another order
+is a function of the application's own over the same items.
+
 ## Handshake engines
 
 The handshake engines of a server and of a client run in steps. A trait for
@@ -93,8 +119,8 @@ parameters through synchronous methods. A server holds back the client's 1-RTT
 secret until it has verified the client's Finished, and admits 0-RTT only when
 the handshake, the connection and its ticket policy all agree.
 
-The engines do not yet open encrypted ClientHello layers or authenticate
-clients with certificates.
+Neither the functions nor the engines yet open encrypted ClientHello layers or
+authenticate clients with certificates.
 
 ## Shared state
 

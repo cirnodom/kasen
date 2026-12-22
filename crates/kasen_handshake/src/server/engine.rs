@@ -80,10 +80,7 @@ use crate::{
     alert::{AlertDescription, CallsForAlert},
     cipher_suite::CipherSuite,
     crypto::TlsCrypto,
-    engine::{
-        CryptoInput, CryptoOutput, HandshakeError, LegacySessionIdError, ResumptionScope,
-        split_read,
-    },
+    engine::{CryptoInput, CryptoOutput, HandshakeError, LegacySessionIdError, ResumptionScope},
     extension::OpaqueData,
     message::{
         HandshakeMessage, MessageLimits, ReceivedMessageType,
@@ -323,7 +320,7 @@ pub async fn read_first_client_hello<W: CryptoInput>(
     let encoded =
         read_expected_handshake_message(host, limits, None, &[ReceivedMessageType::ClientHello])
             .await
-            .map_err(|error| match split_read(error) {
+            .map_err(|error| match error.split_host_error() {
                 Ok(source) => alert(ReadFirstClientHelloError::Message { source }),
                 Err(source) => HandshakeError::Transport { source },
             })?;

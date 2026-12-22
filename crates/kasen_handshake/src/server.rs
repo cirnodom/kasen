@@ -1,5 +1,5 @@
 //! The capabilities a server's handshake consults, with implementations
-//! for plain Web connections, and the server's handshake engine.
+//! for plain Web connections, and the server's handshake.
 //!
 //! Each capability is a trait the server's handshake takes as a parameter:
 //!
@@ -18,17 +18,42 @@
 //! The handshake checks what a capability returns against the protocol, so
 //! an implementation decides within the rules and does not enforce them.
 //!
-//! [`engine`] is the server's handshake engine, which takes these
-//! capabilities.
+//! [`handshake`](fn@handshake) runs the whole handshake with these
+//! capabilities; the module [`handshake`](mod@handshake) has what it takes
+//! and asks for. [`engine`] is the same handshake as separate steps.
 //!
-//! The checks the engine makes are also public, for a handshake written
-//! outside the crate: [`hello`], [`selection`] and [`resumption`], most of
-//! them giving a value the next step requires, and
+//! The checks they make are also public, for a handshake written outside the
+//! crate: [`hello`], [`selection`] and [`resumption`], most of them giving a
+//! value the next step requires,
 //! [`RemainingResumption`](ticket::RemainingResumption) for the lifetime of
-//! new tickets. None of them reads or writes, or keeps where a handshake is.
+//! new tickets, and [`check_configuration`](handshake::check_configuration)
+//! for what the host set up. None of them reads or writes, or keeps where a
+//! handshake is.
+//!
+//! What the types do not hold a handshake function to:
+//!
+//! - check the legacy_session_id of the second ClientHello as received, with
+//!   [`LegacySessionIdError::check`](crate::engine::LegacySessionIdError::check),
+//!   before the layers open it;
+//! - read only the messages expected next, with
+//!   [`read_expected_handshake_message`](crate::message::codec::read_expected_handshake_message);
+//! - give [`VerifiedResumption`](resumption::VerifiedResumption) the
+//!   connection's own resumption scope and limits, and the connection the
+//!   state of the ticket, by which it decides on 0-RTT;
+//! - end the handshake when a binder does not match, instead of selecting
+//!   again from a copy of the ClientHello;
+//! - send what was checked: the selected parameters, and `early_data` exactly
+//!   when 0-RTT was admitted;
+//! - hand over the keys of a level before moving to it, and move to 1-RTT also
+//!   without tickets to issue, which is when the connection finds bytes left at
+//!   Handshake (RFC 9001 §4.1.3);
+//! - issue tickets only to a client that named psk_dhe_ke, each with its own
+//!   nonce and a fresh ticket_age_add (RFC 9846 §4.7.1), and within the time
+//!   that remains since the authentication, which resuming does not renew.
 
 pub mod choice;
 pub mod engine;
+pub mod handshake;
 pub mod hello;
 pub mod identity;
 pub mod layers;
@@ -37,6 +62,8 @@ pub mod resumption;
 pub mod selection;
 pub mod targets;
 pub mod ticket;
+
+pub use handshake::handshake;
 
 /// Programs that must not compile: the ways a server's handshake written
 /// outside the crate could leave a check out.

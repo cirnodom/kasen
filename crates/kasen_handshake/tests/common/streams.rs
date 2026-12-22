@@ -14,13 +14,18 @@ use kasen_handshake::{
     extension::OpaqueData,
     server::{
         engine::{Negotiated, ServerTransport},
+        handshake::FirstMessage,
         targets::SelectedTarget,
         ticket::TicketState,
     },
 };
 use nitori_call::{BorrowedReceiver, family_receiver};
 use nitori_io::{Read, ReadSegment, Write, WriteSegment};
-use std::collections::VecDeque;
+use std::{
+    any::Any,
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
 
 /// A failure of the receivers in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +34,62 @@ pub enum Fault {
     Unread(CryptoLevel),
     /// The transport parameters were refused.
     Parameters,
+    /// The connection has closed.
+    Closed,
+    /// The receive window of the level is too small.
+    Window(CryptoLevel),
+}
+
+/// What happened to a session ticket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TicketOutcome {
+    Issued,
+    TableFull,
+    RandomError,
+    OtherError,
+}
+
+/// The rest of a side's connection: what a handshake function hands over
+/// and asks for, beyond the streams.
+#[derive(Default)]
+pub struct ConnectionState {
+    /// What was handed over, in order: the events of the side's driver.
+    pub events: Arc<Mutex<VecDeque<Box<dyn Any + Send>>>>,
+    /// What happened to the tickets the server issues, in order.
+    pub tickets: Arc<Mutex<Vec<TicketOutcome>>>,
+    /// The connection has a reason to close, and which.
+    pub closed: Option<Fault>,
+    /// How often a handshake function reported a failure.
+    pub failures: usize,
+    /// The receive windows by level; without them every message fits.
+    pub windows: Option<[usize; 3]>,
+    /// Where the first ClientHello is; `None` for not read.
+    pub first: Option<FirstMessage>,
+    /// What a handshake did with the connection, in order, but for reads.
+    pub log: Vec<&'static str>,
+    /// The receive window handed over with the keys of a level.
+    pub handed_windows: Vec<(CryptoLevel, usize)>,
+    /// The connection closes at the first write at 1-RTT, a ticket.
+    pub close_at_ticket: bool,
+    /// The failure reported, as an `Option` of the side's failure.
+    pub reported: Option<Box<dyn Any + Send>>,
+}
+
+/// The transport parameters of one side, with the state of its connection.
+pub trait Parameters: Unpin + 'static {
+    fn connection(&mut self) -> &mut ConnectionState;
+}
+
+impl Parameters for ServerParameters {
+    fn connection(&mut self) -> &mut ConnectionState {
+        &mut self.connection
+    }
+}
+
+impl Parameters for ClientParameters {
+    fn connection(&mut self) -> &mut ConnectionState {
+        &mut self.connection
+    }
 }
 
 pub fn index(level: CryptoLevel) -> usize {
@@ -124,6 +185,7 @@ pub struct ServerParameters {
     pub refuse: bool,
     pub open_scope: ResumptionScope,
     pub negotiated_scope: ResumptionScope,
+    pub connection: ConnectionState,
 }
 
 impl ServerParameters {
@@ -132,6 +194,7 @@ impl ServerParameters {
         peer: &[u8],
         resumed: Option<&TicketState<&'static str>>,
     ) -> Result<Negotiated, Fault> {
+        self.connection.log.push("negotiate");
         if self.refuse {
             return Err(Fault::Parameters);
         }
@@ -153,6 +216,7 @@ pub struct ClientParameters {
     pub peer: Option<Bytes>,
     pub take_scope: ResumptionScope,
     pub store_scope: ResumptionScope,
+    pub connection: ConnectionState,
 }
 
 /// What one side's handshake is lent: its CRYPTO streams and its side of
@@ -169,9 +233,9 @@ pub type ServerSide = Side<ServerParameters>;
 /// The client's receiver.
 pub type ClientSide = Side<ClientParameters>;
 
-family_receiver!(impl [P: Unpin + 'static] for Side<P>);
+family_receiver!(impl [P: Parameters] for Side<P>);
 
-impl<P: Unpin + 'static> Read for Side<P> {
+impl<P: Parameters> Read for Side<P> {
     type Error = Fault;
     type Metadata = ();
 
@@ -183,20 +247,20 @@ impl<P: Unpin + 'static> Read for Side<P> {
     where
         Self: 'v,
     {
-        host.get_pin_mut()
-            .get_mut()
-            .input
-            .poll_read(destination)
-            .map(|count| {
-                Ok(NonZeroUsize::new(count).map(|count| ReadSegment {
-                    count,
-                    metadata: (),
-                }))
-            })
+        let side = host.get_pin_mut().get_mut();
+        if side.parameters.connection().closed.is_some() {
+            return Poll::Ready(Err(Fault::Closed));
+        }
+        side.input.poll_read(destination).map(|count| {
+            Ok(NonZeroUsize::new(count).map(|count| ReadSegment {
+                count,
+                metadata: (),
+            }))
+        })
     }
 }
 
-impl<P: Unpin + 'static> CryptoInput for Side<P> {
+impl<P: Parameters> CryptoInput for Side<P> {
     type LevelError = Fault;
 
     fn move_input_to<'v>(
@@ -206,11 +270,17 @@ impl<P: Unpin + 'static> CryptoInput for Side<P> {
     where
         Self: 'v,
     {
-        view.get_pin_mut().get_mut().input.move_to(level)
+        let side = view.get_pin_mut().get_mut();
+        side.parameters.connection().log.push(match level {
+            CryptoLevel::Initial => "to Initial",
+            CryptoLevel::Handshake => "to Handshake",
+            CryptoLevel::OneRtt => "to 1-RTT",
+        });
+        side.input.move_to(level)
     }
 }
 
-impl<P: Unpin + 'static> Write<()> for Side<P> {
+impl<P: Parameters> Write<()> for Side<P> {
     type Error = Fault;
     type Report = ();
 
@@ -223,14 +293,42 @@ impl<P: Unpin + 'static> Write<()> for Side<P> {
     where
         Self: 'v,
     {
-        let count = host.get_pin_mut().get_mut().output.write(input);
+        let side = host.get_pin_mut().get_mut();
+        let connection = side.parameters.connection();
+        if connection.closed.is_some() {
+            return Poll::Ready(Err(Fault::Closed));
+        }
+        if side.output.current == CryptoLevel::OneRtt {
+            // Only a server writes at 1-RTT, a ticket with each call.
+            if connection.close_at_ticket {
+                connection.closed = Some(Fault::Closed);
+                return Poll::Ready(Err(Fault::Closed));
+            }
+            connection
+                .tickets
+                .lock()
+                .unwrap()
+                .push(TicketOutcome::Issued);
+        }
+        // Each write is one message.
+        connection.log.push(match input.chunk().first() {
+            Some(1) => "ClientHello",
+            Some(2) => "ServerHello",
+            Some(4) => "NewSessionTicket",
+            Some(8) => "EncryptedExtensions",
+            Some(11) => "Certificate",
+            Some(15) => "CertificateVerify",
+            Some(20) => "Finished",
+            other => panic!("a write that starts with {other:?}"),
+        });
+        let count = side.output.write(input);
         Poll::Ready(Ok(
             NonZeroUsize::new(count).map(|count| WriteSegment { count, report: () })
         ))
     }
 }
 
-impl<P: Unpin + 'static> CryptoOutput for Side<P> {
+impl<P: Parameters> CryptoOutput for Side<P> {
     fn move_output_to<'v>(view: Pin<&mut BorrowedReceiver<'v, Side<P>>>, level: CryptoLevel)
     where
         Self: 'v,
@@ -272,7 +370,9 @@ impl ClientTransport for ClientSide {
     where
         Self: 'v,
     {
-        OpaqueData::new(view.get_pin_mut().get_mut().parameters.local.clone()).unwrap()
+        let parameters = &mut view.get_pin_mut().get_mut().parameters;
+        parameters.connection.log.push("local");
+        OpaqueData::new(parameters.local.clone()).unwrap()
     }
 
     fn resumption_scope<'v>(view: Pin<&mut BorrowedReceiver<'v, ClientSide>>) -> ResumptionScope
@@ -290,6 +390,7 @@ impl ClientTransport for ClientSide {
         Self: 'v,
     {
         let parameters = &mut view.get_pin_mut().get_mut().parameters;
+        parameters.connection.log.push("peer");
         parameters.peer = Some(Bytes::copy_from_slice(peer));
         Ok(parameters.store_scope.clone())
     }

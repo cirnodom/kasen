@@ -1,6 +1,7 @@
 //! The steps of each role's handshake run one after another as one call,
 //! as a connection runs them, yielding what each step returns.
 
+use super::streams::TicketOutcome;
 use kasen_handshake::{
     client::engine::{
         ClientHandshakeCapability, ClientHandshakeSteps, ClientTransport, EarlyDataOffered,
@@ -13,10 +14,12 @@ use kasen_handshake::{
     server::engine::{
         FirstClientHello, ServerHandshakeCapability, ServerHandshakeCompleted,
         ServerHandshakeSteps, ServerHelloWriteOutcome, ServerHelloWritten, ServerTransport,
-        read_first_client_hello,
+        TicketIssueError, TicketWriteOutcome, read_first_client_hello,
     },
+    server::ticket::SealTicketError,
 };
 use nitori_call::{LentAccess, call};
+use std::sync::{Arc, Mutex};
 
 /// What a server's steps return, in this order.
 pub enum ServerEvent<C: TlsCrypto, T> {
@@ -144,4 +147,52 @@ where
     yield ClientEvent::ServerFinishedRead(finished);
     let state = E::write_client_finished(state, host).await?;
     E::read_tickets(state, host).await
+}
+
+/// Runs the steps of the server's handshake `tls`, which sends no
+/// HelloRetryRequest, and records in `outcomes` what happens to each ticket.
+#[call(
+    yields = ServerEvent<
+        <E as ServerHandshakeSteps>::Crypto,
+        <E as ServerHandshakeSteps>::Target,
+    >
+)]
+pub async fn server_steps_collecting_ticket_outcomes<W, E>(
+    host: &mut impl LentAccess<Family = W>,
+    tls: E,
+    limits: MessageLimits,
+    outcomes: Arc<Mutex<Vec<TicketOutcome>>>,
+) -> Result<(), ServerFailed<E, W>>
+where
+    E: ServerHandshakeSteps<TicketIssueError = TicketIssueError<SealTicketError>>,
+    W: ServerHandshakeCapability<<E as ServerHandshakeSteps>::Target>,
+{
+    let first = read_first_client_hello(host, limits)
+        .await
+        .map_err(|error| error.map(Into::into, W::convert_read_error))?;
+    let ServerHelloWriteOutcome::ServerHello(written, state) =
+        tls.write_server_hello(first, host).await?
+    else {
+        unreachable!("no HRR expected");
+    };
+    yield ServerEvent::ServerHelloWritten(written);
+    let (send, state) = E::write_server_finished(state, host).await?;
+    yield ServerEvent::ServerFinishedWritten(send);
+    let (completed, mut state) = E::read_client_finished(state, host).await?;
+    yield ServerEvent::Completed(completed);
+    while let Some((outcome, next)) = E::write_next_ticket(state, host).await? {
+        let recorded = match outcome {
+            TicketWriteOutcome::Issued => TicketOutcome::Issued,
+            TicketWriteOutcome::Failed(TicketIssueError::Seal {
+                source: SealTicketError::TableFull,
+            }) => TicketOutcome::TableFull,
+            TicketWriteOutcome::Failed(TicketIssueError::Seal {
+                source: SealTicketError::Random { .. },
+            }) => TicketOutcome::RandomError,
+            TicketWriteOutcome::Failed(_) => TicketOutcome::OtherError,
+        };
+        outcomes.lock().unwrap().push(recorded);
+        state = next;
+    }
+    Ok(())
 }

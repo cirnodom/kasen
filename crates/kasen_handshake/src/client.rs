@@ -1,5 +1,5 @@
 //! The capabilities a client's handshake consults, with implementations
-//! for plain Web connections, and the client's handshake engine.
+//! for plain Web connections, and the client's handshake.
 //!
 //! - [`offering`]: what the ClientHello offers: cipher suites, groups and
 //!   key shares, signature schemes.
@@ -7,9 +7,11 @@
 //! - [`identity`]: what the client presents when the server asks for its
 //!   certificate.
 //!
-//! [`engine`] is the client's handshake engine, which takes these
-//! capabilities and a certificate verifier from
-//! [`verify`](crate::verify).
+//! [`handshake`](fn@handshake) runs the whole handshake with these
+//! capabilities and a certificate verifier from [`verify`](crate::verify);
+//! the module [`handshake`](mod@handshake) has what it takes and asks for.
+//! [`engine`] is the same handshake as separate steps, and [`checks`] has the
+//! checks both make, for a handshake written outside the crate.
 //!
 //! A client connects to a [`ServerTarget`]; the capabilities answer per
 //! target.
@@ -20,9 +22,12 @@ use snafu::Snafu;
 
 pub mod checks;
 pub mod engine;
+pub mod handshake;
 pub mod identity;
 pub mod offering;
 pub mod ticket;
+
+pub use handshake::handshake;
 
 /// The server a client connects to: a DNS host name, which the ClientHello
 /// sends in `server_name` and the server's certificate must be valid for.

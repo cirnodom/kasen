@@ -34,6 +34,7 @@
 use crate::{
     alert::AlertDescription,
     code_point::code_point,
+    engine::CryptoLevel,
     source::{read_bytes, read_u8, read_u24},
     vector::{LengthOutOfRangeError, ReadBoundedVectorError, read_bounded_vector},
     width::Width,
@@ -343,7 +344,54 @@ impl MessageLimits {
             },
         })
     }
+
+    /// The bytes a server has to be able to buffer at `level`: the longest
+    /// message it takes there, header included; zero at 1-RTT, where a client
+    /// sends no handshake messages.
+    ///
+    /// At Handshake that is the client's Finished alone, of the longest hash:
+    /// the server's handshake asks for no client certificate.
+    pub const fn server_receive_window(&self, level: CryptoLevel) -> usize {
+        match level {
+            CryptoLevel::Initial => HEADER_LEN + self.client_hello.0 as usize,
+            CryptoLevel::Handshake => HEADER_LEN + LONGEST_FINISHED,
+            CryptoLevel::OneRtt => 0,
+        }
+    }
+
+    /// The bytes a client has to be able to buffer at `level`: the longest
+    /// message it takes there, header included.
+    pub const fn client_receive_window(&self, level: CryptoLevel) -> usize {
+        let body = match level {
+            CryptoLevel::Initial => self.server_hello.0 as usize,
+            CryptoLevel::Handshake => {
+                let messages = [
+                    self.encrypted_extensions,
+                    self.certificate_request,
+                    self.certificate,
+                    self.certificate_verify,
+                ];
+                let mut longest = LONGEST_FINISHED;
+                let mut index = 0;
+                while index < messages.len() {
+                    if messages[index].0 as usize > longest {
+                        longest = messages[index].0 as usize;
+                    }
+                    index += 1;
+                }
+                longest
+            }
+            CryptoLevel::OneRtt => self.new_session_ticket.0 as usize,
+        };
+        HEADER_LEN + body
+    }
 }
+
+/// The length of the header of a handshake message.
+const HEADER_LEN: usize = 4;
+
+/// The length of a Finished of the longest hash, SHA-384.
+const LONGEST_FINISHED: usize = 48;
 
 /// A type of handshake message that QUIC carries in CRYPTO frames, so that
 /// an endpoint receives it and limits its length.
@@ -587,9 +635,10 @@ pub mod codec {
     impl<E> ReadHandshakeMessageError<E> {
         /// The alert the failure calls for: unexpected_message for a type
         /// that is not received, illegal_parameter for a message above its
-        /// limit, but decode_error for a Finished above the length of the
-        /// hash, which is not of its syntax (RFC 9846 §4.5.3, §6); decode_error for a stream that ends within a message and
-        /// internal_error when the receiver fails.
+        /// limit, decode_error for a Finished above the length of the hash,
+        /// which is not of its syntax (RFC 9846 §4.5.3, §6), and for a stream
+        /// that ends within a message, and internal_error when the receiver
+        /// fails.
         pub fn alert(&self) -> AlertDescription {
             match self {
                 Self::Unexpected { .. } => AlertDescription::UNEXPECTED_MESSAGE,
@@ -610,6 +659,33 @@ pub mod codec {
                 Self::Header { source } | Self::Body { source } => source.host_error(),
                 Self::Unexpected { .. } | Self::TooLong { .. } => None,
             }
+        }
+
+        /// Splits off the receiver's error, so that the rest calls for an
+        /// alert of the peer's or the message's making.
+        ///
+        /// # Errors
+        ///
+        /// The receiver's error, if the failure came from the receiver.
+        pub fn split_host_error(self) -> Result<ReadHandshakeMessageError<!>, E> {
+            fn array<E>(error: ReadArrayError<E>) -> Result<ReadArrayError<!>, E> {
+                match error {
+                    ReadArrayError::Incomplete { source } => {
+                        Ok(ReadArrayError::Incomplete { source })
+                    }
+                    ReadArrayError::Receiver { source, .. } => Err(source),
+                }
+            }
+            Ok(match self {
+                Self::Header { source } => ReadHandshakeMessageError::Header {
+                    source: array(source)?,
+                },
+                Self::Body { source } => ReadHandshakeMessageError::Body {
+                    source: array(source)?,
+                },
+                Self::Unexpected { source } => ReadHandshakeMessageError::Unexpected { source },
+                Self::TooLong { source } => ReadHandshakeMessageError::TooLong { source },
+            })
         }
     }
 

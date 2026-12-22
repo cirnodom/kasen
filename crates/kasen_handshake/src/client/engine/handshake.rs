@@ -15,7 +15,7 @@ use crate::{
     crypto::TlsCrypto,
     engine::{
         CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, HandshakeError, ResumptionScope,
-        split_read, split_write,
+        split_write,
     },
     extension::alpn::{ProtocolName, ProtocolNameList},
     message::{
@@ -50,7 +50,7 @@ async fn read_message<W: ClientHandshakeCapability, V>(
 ) -> Result<HandshakeMessage, Failed<V, W>> {
     read_expected_handshake_message(host, limits, hash, expected)
         .await
-        .map_err(|error| match split_read(error) {
+        .map_err(|error| match error.split_host_error() {
             Ok(source) => alert(ClientAlertError::Message { source }),
             Err(error) => HandshakeError::Transport {
                 source: W::convert_read_error(error),

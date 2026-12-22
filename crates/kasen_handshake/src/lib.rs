@@ -21,6 +21,7 @@ pub mod code_point;
 pub mod crypto;
 pub mod engine;
 pub mod extension;
+pub mod handshake;
 pub mod key_log;
 pub mod message;
 pub mod role;

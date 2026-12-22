@@ -1,69 +1,11 @@
 //! Tests for `ZeroRttOnceTicketTable` full-table policies (`Skip` vs
-//! `EvictOldest`) and per-ticket non-fatal reporting via `write_next_ticket`.
+//! `EvictOldest`) and per-ticket non-fatal reporting via the engine's
+//! `write_next_ticket` or the function's observer.
 
 use super::*;
+use common::streams::TicketOutcome;
 use kasen_handshake::client::ticket::ClientTicketStore as _;
-use kasen_handshake::server::{
-    engine::{TicketIssueError, TicketWriteOutcome},
-    ticket::{SealTicketError, TableFullPolicy},
-};
-use nitori_call::LentAccess;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ObservedTicketOutcome {
-    Issued,
-    TableFull,
-    RandomError,
-    OtherError,
-}
-
-#[nitori_call::call(
-    yields = steps::ServerEvent<
-        <E as kasen_handshake::server::engine::ServerHandshakeSteps>::Crypto,
-        <E as kasen_handshake::server::engine::ServerHandshakeSteps>::Target,
-    >
-)]
-async fn server_steps_collecting_ticket_outcomes<W, E>(
-    host: &mut impl LentAccess<Family = W>,
-    tls: E,
-    limits: MessageLimits,
-    outcomes: Arc<Mutex<Vec<ObservedTicketOutcome>>>,
-) -> Result<(), steps::ServerFailed<E, W>>
-where
-    E: kasen_handshake::server::engine::ServerHandshakeSteps<
-            TicketIssueError = TicketIssueError<SealTicketError>,
-        >,
-    W: kasen_handshake::server::engine::ServerHandshakeCapability<E::Target>,
-{
-    let first = kasen_handshake::server::engine::read_first_client_hello(host, limits)
-        .await
-        .map_err(|error| error.map(Into::into, W::convert_read_error))?;
-    let kasen_handshake::server::engine::ServerHelloWriteOutcome::ServerHello(written, state) =
-        tls.write_server_hello(first, host).await?
-    else {
-        unreachable!("no HRR expected in ticket_full tests");
-    };
-    yield steps::ServerEvent::ServerHelloWritten(written);
-    let (send, state) = E::write_server_finished(state, host).await?;
-    yield steps::ServerEvent::ServerFinishedWritten(send);
-    let (completed, mut state) = E::read_client_finished(state, host).await?;
-    yield steps::ServerEvent::Completed(completed);
-    while let Some((outcome, next)) = E::write_next_ticket(state, host).await? {
-        let recorded = match outcome {
-            TicketWriteOutcome::Issued => ObservedTicketOutcome::Issued,
-            TicketWriteOutcome::Failed(TicketIssueError::Seal {
-                source: SealTicketError::TableFull,
-            }) => ObservedTicketOutcome::TableFull,
-            TicketWriteOutcome::Failed(TicketIssueError::Seal {
-                source: SealTicketError::Random { .. },
-            }) => ObservedTicketOutcome::RandomError,
-            TicketWriteOutcome::Failed(_) => ObservedTicketOutcome::OtherError,
-        };
-        outcomes.lock().unwrap().push(recorded);
-        state = next;
-    }
-    Ok(())
-}
+use kasen_handshake::server::ticket::TableFullPolicy;
 
 type TestServerHandshake = ServerHandshake<
     AwsLcBackend,
@@ -104,14 +46,12 @@ type TestConnection = Connection<
     Result<!, steps::ClientFailed<TestClientHandshake, ClientSide>>,
 >;
 
-fn connect_observing_tickets(
-    endpoints: &Endpoints,
-) -> (TestConnection, Vec<ObservedTicketOutcome>) {
+fn connect_observing_tickets(endpoints: &Endpoints) -> (TestConnection, Vec<TicketOutcome>) {
     let outcomes = Arc::new(Mutex::new(Vec::new()));
     let server = server_handshake!(endpoints);
     let client = client_handshake!(endpoints, "example.com");
     let mut server = pin!(LentCall::<ServerSide, _>::new(
-        ServerStepsCollectingTicketOutcomes::new(
+        steps::ServerStepsCollectingTicketOutcomes::new(
             server,
             MessageLimits::default(),
             Arc::clone(&outcomes),
@@ -158,7 +98,7 @@ fn full_table_with_default_skip_reports_non_fatal_failure_and_preserves_existing
     // First connection fills the 1-slot table.
     let (c1, o1) = connect_observing_tickets(&endpoints);
     assert!(matches!(c1.server_end, Some(Ok(()))));
-    assert_eq!(o1, vec![ObservedTicketOutcome::Issued]);
+    assert_eq!(o1, vec![TicketOutcome::Issued]);
     assert_eq!(endpoints.server_tickets.len(), 1);
 
     // Hold onto the ticket from connection 1 so connection 2 is a full handshake
@@ -169,7 +109,7 @@ fn full_table_with_default_skip_reports_non_fatal_failure_and_preserves_existing
 
     let (c2, o2) = connect_observing_tickets(&endpoints);
     assert!(matches!(c2.server_end, Some(Ok(()))));
-    assert_eq!(o2, vec![ObservedTicketOutcome::TableFull]);
+    assert_eq!(o2, vec![TicketOutcome::TableFull]);
     assert_eq!(
         c2.wire
             .seen(Sender::Server, HandshakeType::NEW_SESSION_TICKET),
@@ -204,12 +144,12 @@ fn full_table_with_evict_oldest_evicts_oldest_and_issues_new_ticket() {
     // Connection 1 stores ticket 1; Connection 2 evicts ticket 1 and stores ticket 2.
     let (c1, o1) = connect_observing_tickets(&endpoints);
     assert!(matches!(c1.server_end, Some(Ok(()))));
-    assert_eq!(o1, vec![ObservedTicketOutcome::Issued]);
+    assert_eq!(o1, vec![TicketOutcome::Issued]);
     let _ticket1 = endpoints.client_tickets.take(&target, &scope).unwrap();
 
     let (c2, o2) = connect_observing_tickets(&endpoints);
     assert!(matches!(c2.server_end, Some(Ok(()))));
-    assert_eq!(o2, vec![ObservedTicketOutcome::Issued]);
+    assert_eq!(o2, vec![TicketOutcome::Issued]);
     assert_eq!(
         c2.wire
             .seen(Sender::Server, HandshakeType::NEW_SESSION_TICKET),
@@ -253,7 +193,7 @@ fn zero_capacity_with_evict_oldest_safely_reports_table_full() {
 
     let (conn, outcomes) = connect_observing_tickets(&endpoints);
     assert!(matches!(conn.server_end, Some(Ok(()))));
-    assert_eq!(outcomes, vec![ObservedTicketOutcome::TableFull]);
+    assert_eq!(outcomes, vec![TicketOutcome::TableFull]);
     assert_eq!(
         conn.wire
             .seen(Sender::Server, HandshakeType::NEW_SESSION_TICKET),
@@ -278,9 +218,9 @@ fn multi_ticket_table_full_reports_failed_then_continues_remaining_slots() {
     assert_eq!(
         outcomes,
         vec![
-            ObservedTicketOutcome::Issued,
-            ObservedTicketOutcome::TableFull,
-            ObservedTicketOutcome::TableFull,
+            TicketOutcome::Issued,
+            TicketOutcome::TableFull,
+            TicketOutcome::TableFull,
         ]
     );
     assert_eq!(
@@ -343,7 +283,7 @@ fn multi_ticket_random_failure_reports_failed_then_advances_to_issue_next_slot()
     let client = client_handshake!(&endpoints, "example.com");
     let outcomes = Arc::new(Mutex::new(Vec::new()));
     let mut server = pin!(LentCall::<ServerSide, _>::new(
-        ServerStepsCollectingTicketOutcomes::new(
+        steps::ServerStepsCollectingTicketOutcomes::new(
             server,
             MessageLimits::default(),
             Arc::clone(&outcomes),
@@ -365,10 +305,7 @@ fn multi_ticket_random_failure_reports_failed_then_advances_to_issue_next_slot()
     assert!(matches!(res.server_end, Some(Ok(()))));
     assert_eq!(
         *outcomes.lock().unwrap(),
-        vec![
-            ObservedTicketOutcome::RandomError,
-            ObservedTicketOutcome::Issued,
-        ]
+        vec![TicketOutcome::RandomError, TicketOutcome::Issued,]
     );
     assert_eq!(
         wire.seen(Sender::Server, HandshakeType::NEW_SESSION_TICKET),

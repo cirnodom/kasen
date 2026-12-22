@@ -1,6 +1,6 @@
 # kasen
 
-The handshake engine for Open Gensokyo Network, administratively supported by Starspun Works. It currently provides TLS 1.3 handshake messages, extensions, key schedule and handshake engines. The current APIs are experimental and are not stable production APIs, and the packages are not published.
+The handshake engine for Open Gensokyo Network, administratively supported by Starspun Works. It currently provides TLS 1.3 handshake messages and extensions, a key schedule, and the handshakes of both sides as functions and as engines of steps. The current APIs are experimental and are not stable production APIs, and the packages are not published.
 
 Source: [opengensokyonet/kasen](https://github.com/opengensokyonet/kasen).
 
@@ -21,8 +21,8 @@ Each package documents itself in its crate documentation; `cargo doc --workspace
 | [RFC 7250](https://www.rfc-editor.org/rfc/rfc7250) Raw Public Keys in TLS | Implemented | `kasen_handshake` | |
 | [RFC 7301](https://www.rfc-editor.org/rfc/rfc7301) TLS Application-Layer Protocol Negotiation Extension | Implemented | `kasen_handshake` | |
 | [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001) Using TLS to Secure QUIC | Implemented | `kasen_handshake` | The TLS side: handshake messages in CRYPTO streams and the secrets handed to packet protection; packet protection itself is not in this repository. |
-| [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846) The Transport Layer Security (TLS) Protocol Version 1.3 | In progress | `kasen_handshake` | Handshake messages, key schedule, PSK resumption and 0-RTT, and the server and client handshake engines; no client authentication with certificates. |
-| [RFC 9849](https://www.rfc-editor.org/rfc/rfc9849) TLS Encrypted Client Hello | In progress | `kasen_handshake` | The `encrypted_client_hello` extension, the `ech_required` alert and a server interface for layers opened outside the engine; the engines do not open encrypted ClientHello layers themselves. |
+| [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846) The Transport Layer Security (TLS) Protocol Version 1.3 | In progress | `kasen_handshake` | Handshake messages, key schedule, PSK resumption and 0-RTT, and the server and client handshakes; no client authentication with certificates. |
+| [RFC 9849](https://www.rfc-editor.org/rfc/rfc9849) TLS Encrypted Client Hello | In progress | `kasen_handshake` | The `encrypted_client_hello` extension, the `ech_required` alert and a server interface for layers opened outside the handshake; the handshakes do not open encrypted ClientHello layers themselves. |
 
 ## Development
 

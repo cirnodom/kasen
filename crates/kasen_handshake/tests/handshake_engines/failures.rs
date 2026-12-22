@@ -190,6 +190,23 @@ fn bytes_left_unread_at_a_level_fail_through_the_connection() {
 }
 
 #[test]
+fn bytes_the_client_leaves_unread_at_a_level_fail_through_the_connection() {
+    for left in [CryptoLevel::Initial, CryptoLevel::Handshake] {
+        let endpoints = Endpoints::new();
+        let change = |from, level, bytes: &mut Vec<u8>| {
+            if from == Sender::Server && level == left {
+                bytes.push(HandshakeType::FINISHED.get());
+            }
+        };
+        let connection = connect!(&endpoints, Wire::new(), "example.com", change);
+        let Some(Err(error)) = connection.client_end else {
+            panic!("the client did not fail at {left:?}")
+        };
+        assert_eq!(error.transport(), Some(&Fault::Unread(left)));
+    }
+}
+
+#[test]
 fn a_key_update_after_the_handshake_fails_with_unexpected_message() {
     let endpoints = Endpoints::new();
     let connection = connect!(&endpoints, Wire::new(), "example.com", |from,

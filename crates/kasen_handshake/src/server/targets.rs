@@ -21,9 +21,9 @@ use snafu::Snafu;
 pub struct SelectedTarget<T> {
     /// The target.
     pub target: T,
-    /// The application protocol, `None` when the connection negotiates
-    /// none. It must be one the ClientHello offers, which the engine checks
-    /// (RFC 7301 §3.2).
+    /// The application protocol: one the ClientHello offers (RFC 7301 §3.2),
+    /// or `None` when it offers none (RFC 9001 §8.1). The handshake checks
+    /// both.
     pub application_protocol: Option<ProtocolName<Bytes>>,
 }
 
@@ -81,7 +81,8 @@ struct SniEntry<T> {
 ///
 /// Each target has the application protocols it serves, most preferred
 /// first. The protocol is the first of them the client offers; a target
-/// with no protocols negotiates none.
+/// with no protocols negotiates none, and the handshake then refuses a
+/// client that offers some with no_application_protocol (RFC 9001 §8.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SniTargets<T> {
     names: BTreeMap<Vec<u8>, SniEntry<T>>,
