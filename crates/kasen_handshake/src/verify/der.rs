@@ -93,6 +93,8 @@ impl<'a> Reader<'a> {
         let (encoded, rest) = bytes.split_at(header + len);
         let contents = &encoded[header..];
         let valid = match tag {
+            // One octet, of zeros or of ones (X.690 §8.2, §11.1).
+            BOOLEAN => matches!(contents, [0x00 | 0xff]),
             // At least one octet, and the first is needed for the value or
             // its sign (X.690 §8.3).
             INTEGER => !matches!(
@@ -241,7 +243,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        Element, GENERALIZED_TIME, INTEGER, MalformedDerError, Reader, SEQUENCE, UTC_TIME,
+        BOOLEAN, Element, GENERALIZED_TIME, INTEGER, MalformedDerError, Reader, SEQUENCE, UTC_TIME,
         read_time, wrap,
     };
     use time::UtcDateTime;
@@ -317,6 +319,15 @@ mod tests {
             &[0xff, 0x80, 0x00],
         ] {
             assert!(!is_read(INTEGER, contents), "{contents:02x?}");
+        }
+    }
+
+    #[test]
+    fn a_boolean_is_one_octet_of_zeros_or_ones() {
+        assert!(is_read(BOOLEAN, &[0x00]));
+        assert!(is_read(BOOLEAN, &[0xff]));
+        for contents in [&[][..], &[0x01], &[0x7f], &[0xfe], &[0xff, 0xff]] {
+            assert!(!is_read(BOOLEAN, contents), "{contents:02x?}");
         }
     }
 

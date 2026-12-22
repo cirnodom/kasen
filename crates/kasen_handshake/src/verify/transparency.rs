@@ -582,8 +582,10 @@ mod tests {
     use super::{Leaf, SCT_LIST};
     use crate::verify::der::{self, MalformedDerError, wrap};
 
-    /// A certificate with `serial` as the contents of its serial number.
-    fn certificate(serial: &[u8]) -> Vec<u8> {
+    /// A certificate with `serial` as the contents of its serial number, and
+    /// `critical` as those of the critical field of its SCT list extension,
+    /// if it is there.
+    fn certificate(serial: &[u8], critical: Option<&[u8]>) -> Vec<u8> {
         let validity = [
             wrap(der::UTC_TIME, b"260929000000Z"),
             wrap(der::UTC_TIME, b"261228000000Z"),
@@ -591,6 +593,7 @@ mod tests {
         .concat();
         let sct_list = [
             wrap(der::OBJECT_IDENTIFIER, SCT_LIST),
+            critical.map_or_else(Vec::new, |critical| wrap(der::BOOLEAN, critical)),
             wrap(der::OCTET_STRING, &wrap(der::OCTET_STRING, b"scts")),
         ]
         .concat();
@@ -614,13 +617,30 @@ mod tests {
     fn a_serial_number_is_read_in_its_shortest_form_only() {
         // Zero and negative numbers are DER, and in use (RFC 5280 §4.1.2.2).
         for serial in [&[0x01][..], &[0x00, 0x80], &[0x00], &[0x80]] {
-            let certificate = certificate(serial);
+            let certificate = certificate(serial, None);
             let leaf = Leaf::parse(&certificate).unwrap();
             assert_eq!(leaf.timestamps, Some(&b"scts"[..]));
         }
         for serial in [&[][..], &[0x00, 0x01], &[0xff, 0x80]] {
             assert_eq!(
-                Leaf::parse(&certificate(serial)).err(),
+                Leaf::parse(&certificate(serial, None)).err(),
+                Some(MalformedDerError)
+            );
+        }
+    }
+
+    #[test]
+    fn the_critical_field_of_the_sct_list_is_a_boolean() {
+        // FALSE is the default, which DER leaves out (X.690 §11.5), but
+        // certificates have it.
+        for critical in [&[0xff][..], &[0x00]] {
+            let certificate = certificate(&[0x01], Some(critical));
+            let leaf = Leaf::parse(&certificate).unwrap();
+            assert_eq!(leaf.timestamps, Some(&b"scts"[..]));
+        }
+        for critical in [&[][..], &[0x01], &[0xff, 0xff]] {
+            assert_eq!(
+                Leaf::parse(&certificate(&[0x01], Some(critical))).err(),
                 Some(MalformedDerError)
             );
         }
