@@ -1,40 +1,33 @@
 use super::{
-    Negotiated, RequiredExtension, ServerAlertError, ServerHandshakeCapability,
-    ServerHandshakeSettings, ServerHandshakeSteps, ServerHelloWritten, ServerTransport,
-    ServerTransportExt as _, alert,
+    Negotiated, ServerAlertError, ServerHandshakeCapability, ServerHandshakeSettings,
+    ServerHandshakeSteps, ServerHelloWritten, ServerTransport, ServerTransportExt as _, alert,
 };
 use crate::{
     alert::CallsForAlert,
     cipher_suite::SupportedSuite,
-    clock::{Clock, elapsed},
+    clock::Clock,
     crypto::TlsCrypto,
     engine::{
         CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, HandshakeError, ResumptionScope,
         encode, split_read, split_write,
     },
-    extension::{
-        OpaqueData,
-        key_share::KeyShareEntry,
-        pre_shared_key::{OfferedPsks, PskIndex},
-        psk_key_exchange_modes::PskKeyExchangeMode,
-    },
+    extension::{OpaqueData, key_share::KeyShareEntry},
     key_log::{KeyLog, KeyLogLabel},
     message::{
         HandshakeMessage, HelloRandom, MessageLimits, ReceivedMessageType,
-        client_hello::{ClientHello, ClientHelloExtension},
         codec::read_expected_handshake_message,
         server_hello::{ServerHello, ServerHelloExtension, codec::write_server_hello},
     },
     role::Server,
-    schedule::{
-        EarlySecret, HandshakeSecret, MainSecret, PskEarlySecret, ResumptionPsk, ResumptionSecret,
-        Transcript,
-    },
+    schedule::{HandshakeSecret, MainSecret, ResumptionSecret},
     server::{
+        hello::CheckedClientHello,
         identity::CertificateSelection,
-        layers::{AcceptedHello, HelloLayers},
+        layers::HelloLayers,
+        resumption::{ResumptionDecision, VerifiedResumption},
+        selection::{RetryRequest, Selection, ServerHelloSecrets},
         targets::{SelectedTarget, TargetSelection},
-        ticket::{ClientHelloKey, Opened, TicketPolicy, TicketState},
+        ticket::TicketPolicy,
     },
     version::ProtocolVersion,
 };
@@ -42,10 +35,7 @@ use alloc::vec;
 use bytes::Bytes;
 use core::time::Duration;
 use nitori_call::{LentAccess, ReceiverAccess};
-use nitori_crypto::{
-    Hash, HashAlgorithm, KeyExchange, NamedGroup, Random, RunningHash, Secret, SigningKey,
-    Supported,
-};
+use nitori_crypto::{HashAlgorithm, Random, SigningKey};
 use nitori_io::calls::WriteAllExt as _;
 use time::UtcDateTime;
 
@@ -116,85 +106,6 @@ where
         })
 }
 
-/// The `quic_transport_parameters` of a ClientHello.
-fn transport_parameters(hello: &ClientHello<Bytes>) -> Option<&Bytes> {
-    hello
-        .extensions()
-        .iter()
-        .find_map(|extension| match extension {
-            ClientHelloExtension::QuicTransportParameters(data) => Some(data.data()),
-            _ => None,
-        })
-}
-
-/// The `psk_key_exchange_modes` of a ClientHello.
-fn psk_modes(hello: &ClientHello<Bytes>) -> Option<&[PskKeyExchangeMode]> {
-    hello
-        .extensions()
-        .iter()
-        .find_map(|extension| match extension {
-            ClientHelloExtension::PskKeyExchangeModes(modes) => Some(modes.as_slice()),
-            _ => None,
-        })
-}
-
-/// Checks what every ClientHello the server continues with must have:
-/// TLS 1.3, (EC)DHE groups and shares, and transport parameters.
-fn check_hello<L, S, G>(hello: &ClientHello<Bytes>) -> Result<(), ServerAlertError<L, S, G>> {
-    let tls13 = hello.extensions().iter().any(|extension| {
-        matches!(extension, ClientHelloExtension::SupportedVersions(versions)
-            if versions.as_slice().contains(&ProtocolVersion::TLS_1_3))
-    });
-    if !tls13 {
-        return Err(ServerAlertError::UnsupportedVersion);
-    }
-    let missing = |extension| ServerAlertError::MissingExtension { extension };
-    if hello.supported_groups().is_none() {
-        return Err(missing(RequiredExtension::SupportedGroups));
-    }
-    if hello.key_share().is_none() {
-        return Err(missing(RequiredExtension::KeyShare));
-    }
-    if hello.pre_shared_key().is_some() && psk_modes(hello).is_none() {
-        return Err(missing(RequiredExtension::PskKeyExchangeModes));
-    }
-    if transport_parameters(hello).is_none() {
-        return Err(missing(RequiredExtension::QuicTransportParameters));
-    }
-    Ok(())
-}
-
-/// A copy of the PSK of an opened ticket, which the chain consumes.
-fn copy_psk(psk: &ResumptionPsk) -> ResumptionPsk {
-    // invariant: the bytes come from a `Secret`.
-    ResumptionPsk::new(Secret::new(psk.secret().as_bytes()).expect("a PSK fits a secret"))
-}
-
-/// The Early Secret the server continues with.
-enum Early<C: TlsCrypto> {
-    /// Without a PSK.
-    Plain(EarlySecret<Server, C>),
-    /// With the PSK of the identity at the index, and the length of the
-    /// ClientHello prefix covered by its binder.
-    Psk(PskEarlySecret<Server, C>, PskIndex, usize),
-}
-
-/// Whether the client's age of its ticket is within `tolerance` of the
-/// age the server measures (RFC 9846 §4.3.11.1, §8.3).
-fn ticket_age_fits<T>(
-    state: &TicketState<T>,
-    obfuscated_age: u32,
-    now: UtcDateTime,
-    tolerance: Duration,
-) -> bool {
-    let stated =
-        Duration::from_millis(u64::from(obfuscated_age.wrapping_sub(state.ticket_age_add)));
-    let Some(measured) = elapsed(state.issued_at, now) else {
-        return false;
-    };
-    stated.abs_diff(measured) <= tolerance
-}
-
 /// The start state of a server's handshake: the backend and the server's
 /// capabilities, which [`ServerHandshakeSteps`] runs.
 pub struct ServerHandshake<B, N, K, L, S, P, Q, Z, G> {
@@ -244,7 +155,7 @@ impl<B, N, K, L, S, P, Q, Z, G> ServerHandshake<B, N, K, L, S, P, Q, Z, G> {
 /// The state of a server's handshake after a HelloRetryRequest is written:
 /// what reading the second ClientHello needs.
 ///
-/// `A` is the accepted first ClientHello, `T` the type of the selected target
+/// `A` is the state of the layers, `T` the type of the selected target
 /// and `G` the key log.
 pub struct HelloRetryRequestWrittenState<B: TlsCrypto, K, L, P, Q, Z, A, T, G> {
     backend: B,
@@ -255,17 +166,15 @@ pub struct HelloRetryRequestWrittenState<B: TlsCrypto, K, L, P, Q, Z, A, T, G> {
     clock: Z,
     key_log: G,
     settings: ServerHandshakeSettings,
-    first_accepted: A,
-    selected: SelectedTarget<T>,
-    suite: SupportedSuite<B>,
-    group: Supported<B, NamedGroup>,
-    transcript: Transcript<Server, B>,
+    retry: RetryRequest<B, T, A>,
+    /// The HelloRetryRequest as it was written.
+    retry_message: Bytes,
 }
 
 /// The state of a server's handshake after the second ClientHello is read:
 /// what writing the retried ServerHello needs.
 ///
-/// `A` is the accepted second ClientHello, `T` the type of the selected target
+/// `A` is the state of the layers, `T` the type of the selected target
 /// and `G` the key log.
 pub struct RetriedClientHelloReadState<B: TlsCrypto, K, P, Q, Z, A, T, G> {
     backend: B,
@@ -275,11 +184,7 @@ pub struct RetriedClientHelloReadState<B: TlsCrypto, K, P, Q, Z, A, T, G> {
     clock: Z,
     key_log: G,
     settings: ServerHandshakeSettings,
-    accepted: A,
-    selected: SelectedTarget<T>,
-    suite: SupportedSuite<B>,
-    group: Supported<B, NamedGroup>,
-    transcript: Transcript<Server, B>,
+    selection: Selection<B, T, A>,
 }
 
 /// Shared ServerHello completion for both `write_server_hello` (without
@@ -294,16 +199,11 @@ async fn finish_server_hello<B, K, L, S, P, Q, Z, G, W>(
     clock: Z,
     key_log: G,
     settings: ServerHandshakeSettings,
-    accepted: AcceptedHello<L::State>,
-    selected: SelectedTarget<S::Target>,
-    suite: SupportedSuite<B>,
-    group: Supported<B, NamedGroup>,
-    transcript: Transcript<Server, B>,
-    retried: bool,
+    selection: Selection<B, S::Target, L::State>,
 ) -> Result<
     (
         ServerHelloWritten<S::Target>,
-        ServerHelloWrittenState<B, K, P, Q, Z, AcceptedHello<L::State>, S::Target, G>,
+        ServerHelloWrittenState<B, K, P, Q, Z, L::State, S::Target, G>,
     ),
     Failed<AlertOf<L, S, P>, W, S::Target>,
 >
@@ -320,146 +220,75 @@ where
     Z: Clock,
     W: ServerHandshakeCapability<S::Target>,
 {
-    let hello = accepted.client_hello();
-    let encoded = accepted.encoded().encoded().clone();
-    let client_share = hello
-        .key_share()
-        .and_then(|shares| shares.get(group.algorithm()))
-        // invariant: without a share of the group, the server asked for one,
-        // and the second ClientHello was checked to carry it.
-        .expect("a share of the chosen group");
-    let peer_parameters = transport_parameters(hello)
-        // invariant: `check_hello` requires the extension.
-        .expect("host parameters")
-        .clone();
-
+    let hello = selection.hello();
     // Whether the client resumes with psk_dhe_ke, the one mode the server
-    // takes: it restricts both the offered tickets and the issued ones
-    // (RFC 9846 §4.3.9).
-    let psk_dhe =
-        psk_modes(hello).is_some_and(|modes| modes.contains(&PskKeyExchangeMode::PSK_DHE_KE));
+    // takes: it restricts both the offered tickets and the issued ones.
+    let psk_dhe = hello.psk_dhe();
 
-    // An offered ticket, with its binder.
-    let offered: Option<&OfferedPsks<Bytes>> = hello.pre_shared_key().filter(|_| psk_dhe);
-    let opened = match offered {
-        Some(offered) => match tickets.open(offered).await {
-            Some((index, opened)) => {
-                if usize::from(index.get()) >= offered.identities().len() {
-                    return Err(alert(ServerAlertError::TicketIndex { index }));
-                }
-                let open_scope = host.resumption_scope();
-                let state = opened.state();
-                let within_max_resumption = settings.max_resumption_lifetime.is_none_or(|limit| {
-                    elapsed(state.resumable.authenticated_at, clock.now()).unwrap_or_default()
-                        < limit
-                });
-                let fits = within_max_resumption
-                    && state.resumable.suite.hash() == Some(suite.hash().algorithm())
-                    && state.resumable.target == selected.target
-                    && state.resumable.scope == open_scope;
-                fits.then_some((index, opened))
-            }
-            None => None,
-        },
+    // An offered ticket, checked with its binder. A failure ends the
+    // handshake: the check takes the selection.
+    let opened = match hello.offered_psks() {
+        Some(offered) => tickets.open(offered).await,
         None => None,
     };
-    let resumed_authenticated_at = opened
-        .as_ref()
-        .map(|(_, opened)| opened.state().resumable.authenticated_at);
-    let early = match &opened {
-        Some((index, opened)) => {
-            // invariant: `AcceptedHello` decoded `hello` from `encoded`, and
-            // a ClientHello with `pre_shared_key` has binders within `encoded`.
-            let covered = encoded
-                .len()
-                .checked_sub(hello.binders_len().expect("binders"))
-                .expect("binders within ClientHello");
-            let early = transcript
-                .add(&encoded[..covered])
-                .early_secret_with_psk(copy_psk(opened.psk()));
-            // invariant: the index was checked against the identities, and
-            // there is one binder for each.
-            let binder = &offered.expect("an offer").binders()[usize::from(index.get())];
-            early
-                .verify_binder(binder.binder().as_ref())
-                .map_err(|source| alert(ServerAlertError::Binder { source }))?;
-            Early::Psk(early.add(&encoded[covered..]), *index, covered)
-        }
-        None => Early::Plain(transcript.add(&encoded).early_secret()),
-    };
+    let decision = VerifiedResumption::verify(
+        &backend,
+        selection,
+        opened,
+        &host.resumption_scope(),
+        settings.max_resumption_lifetime,
+        &clock,
+    )
+    .map_err(|source| alert(source.into()))?;
+    let resumed_authenticated_at = decision
+        .ticket_state()
+        .map(|state| state.resumable.authenticated_at);
 
     // The host parameters, and 0-RTT by all three.
     let negotiated = host
         .negotiate(
-            &peer_parameters,
-            &selected,
-            opened.as_ref().map(|(_, opened)| opened.state()),
+            decision.selection().hello().transport_parameters(),
+            decision.selection().selected(),
+            decision.ticket_state(),
         )
         .map_err(|error| HandshakeError::Transport { source: error })?;
-    let zero_rtt = match (opened, &early) {
-        (Some((index, opened)), Early::Psk(early, _, covered)) => {
-            let state = opened.state();
-            let offered_age = offered.expect("an offer").identities()[usize::from(index.get())]
-                .obfuscated_ticket_age();
-            let handshake_allows = !retried
-                && index == PskIndex::new(0)
-                && hello
-                    .extensions()
-                    .iter()
-                    .any(|extension| matches!(extension, ClientHelloExtension::EarlyData))
-                && state.early_data
-                && state.resumable.suite == suite.suite()
-                && state.resumable.application_protocol == selected.application_protocol
-                && ticket_age_fits(
-                    state,
-                    offered_age,
-                    clock.now(),
-                    settings.ticket_age_tolerance,
-                );
-            if handshake_allows && negotiated.early_data {
-                let covered = *covered;
-                opened
-                    .admit_early_data(|| {
-                        let mut digest = Hash::start(&backend, suite.hash());
-                        digest.update(&encoded[..covered]);
-                        ClientHelloKey::new(digest.finish())
-                    })
-                    .await
-                    .then(|| early.early_receive())
-            } else {
-                None
-            }
+    let (early, zero_rtt) = match decision {
+        ResumptionDecision::Verified(resumption) => {
+            let admission = resumption
+                .admit_early_data(&negotiated, &clock, settings.ticket_age_tolerance)
+                .await;
+            (admission.secret, admission.zero_rtt)
         }
-        _ => None,
+        ResumptionDecision::Declined { selection, .. } => (selection.without_psk(), None),
     };
     let early_data = zero_rtt.is_some();
 
     // The ServerHello and the Handshake secrets.
-    let (server_share, shared) =
-        KeyExchange::server_share(&backend, group, client_share.key_exchange().as_ref())
-            .map_err(|source| alert(ServerAlertError::KeyExchange { source }))?;
+    let agreement = early
+        .agree_key(&backend)
+        .map_err(|source| alert(ServerAlertError::KeyExchange { source }))?;
     let random: [u8; 32] =
         Random::random(&backend).map_err(|source| alert(ServerAlertError::Random { source }))?;
     let mut extensions = vec![
         ServerHelloExtension::SupportedVersions(ProtocolVersion::TLS_1_3),
         ServerHelloExtension::KeyShare(
             KeyShareEntry::new(
-                group.algorithm(),
-                Bytes::copy_from_slice(server_share.as_bytes()),
+                early.selection().group().algorithm(),
+                Bytes::copy_from_slice(agreement.server_share().as_bytes()),
             )
             // invariant: a backend's share is the size of its group's share.
             .expect("a key share of the group"),
         ),
     ];
-    let resumed = matches!(early, Early::Psk(..));
-    if let Early::Psk(_, index, _) = &early {
-        extensions.push(ServerHelloExtension::PreSharedKey(*index));
+    let resumed = early.psk_index().is_some();
+    if let Some(index) = early.psk_index() {
+        extensions.push(ServerHelloExtension::PreSharedKey(index));
     }
     let server_hello = ServerHello::new(
         ProtocolVersion::TLS_1_2,
         HelloRandom(random),
-        *hello.legacy_session_id(),
-        suite.suite(),
+        *early.selection().hello().client_hello().legacy_session_id(),
+        early.selection().suite().suite(),
         extensions,
     )
     // invariant: three short extensions fit the block, and a random equal to
@@ -469,11 +298,14 @@ where
         write_server_hello(sink, &server_hello)
     });
     write_message::<S::Target, W, _, _, _>(host, &encoded_hello).await?;
-    let (handshake, secrets) = match early {
-        Early::Plain(early) => early.server_hello(shared, &encoded_hello),
-        Early::Psk(early, _, _) => early.server_hello(shared, &encoded_hello),
-    };
-    let client_random = accepted.client_hello().random();
+    let ServerHelloSecrets {
+        handshake,
+        traffic: secrets,
+        hello,
+        selected,
+        suite,
+    } = early.server_hello(agreement, &encoded_hello);
+    let client_random = hello.client_hello().random();
     if let Some(early) = &zero_rtt {
         key_log.log(
             KeyLogLabel::ClientEarlyTrafficSecret,
@@ -506,7 +338,7 @@ where
         key_log,
         limits: settings.limits,
         max_resumption_lifetime: settings.max_resumption_lifetime,
-        accepted,
+        hello,
         selected,
         suite,
         negotiated,
@@ -522,7 +354,7 @@ where
 /// The state of a server's handshake after its ServerHello is written: what
 /// the rest of its flight needs.
 ///
-/// `A` is the accepted ClientHello, `T` the type of the selected target and
+/// `A` is the state of the layers, `T` the type of the selected target and
 /// `G` the key log.
 pub struct ServerHelloWrittenState<B: TlsCrypto, K, P, Q, Z, A, T, G> {
     backend: B,
@@ -533,7 +365,7 @@ pub struct ServerHelloWrittenState<B: TlsCrypto, K, P, Q, Z, A, T, G> {
     key_log: G,
     limits: MessageLimits,
     max_resumption_lifetime: Option<Duration>,
-    accepted: A,
+    hello: CheckedClientHello<A>,
     selected: SelectedTarget<T>,
     suite: SupportedSuite<B>,
     negotiated: Negotiated,

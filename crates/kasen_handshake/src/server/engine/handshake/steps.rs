@@ -1,12 +1,11 @@
 use super::{
     AlertOf, HelloRetryRequestWrittenState, RetriedClientHelloReadState,
     ServerFinishedWrittenState, ServerHandshake, ServerHandshakeCompletedState,
-    ServerHandshakeSteps, ServerHelloWrittenState, check_hello, finish_server_hello, move_to,
-    read_message, write_message,
+    ServerHandshakeSteps, ServerHelloWrittenState, finish_server_hello, move_to, read_message,
+    write_message,
 };
 use crate::{
     alert::CallsForAlert,
-    cipher_suite::SupportedSuite,
     clock::Clock,
     crypto::TlsCrypto,
     engine::{CryptoLevel, encode},
@@ -20,28 +19,29 @@ use crate::{
             EncryptedExtensions, EncryptedExtensionsExtension, codec::write_encrypted_extensions,
         },
         new_session_ticket::{
-            NewSessionTicket, NewSessionTicketExtension, TicketLifetime, TicketNonce,
+            NewSessionTicket, NewSessionTicketExtension, TicketNonce,
             codec::write_new_session_ticket,
         },
         server_hello::{
             HelloRetryRequest, HelloRetryRequestExtension, codec::write_hello_retry_request,
         },
     },
-    role::Server,
-    schedule::{OneRttSendTrafficSecret, Transcript},
+    schedule::OneRttSendTrafficSecret,
     server::{
-        choice::{ClientOffer, ParameterChoice},
+        choice::ParameterChoice,
         engine::{
-            FirstClientHello, HelloRetryRequestWritten, RequiredExtension, ServerAlertError,
+            FirstClientHello, HelloRetryRequestWritten, ServerAlertError,
             ServerHandshakeCapability, ServerHandshakeCompleted, ServerHelloWriteOutcome,
             ServerHelloWritten, StepError, TicketIssueError, TicketWriteOutcome, alert,
             check_session_id,
         },
+        hello::CheckedClientHello,
         identity::CertificateSelection,
         layers::{AcceptedHello, HelloLayers},
         peer::PeerAuthentication,
+        selection::{Selection, SelectionOutcome},
         targets::TargetSelection,
-        ticket::{Issuing, Resumable, TicketPolicy, TicketSlot, remaining_resumption_seconds},
+        ticket::{Issuing, RemainingResumption, Resumable, TicketPolicy, TicketSlot},
     },
     version::ProtocolVersion,
 };
@@ -70,11 +70,10 @@ where
     type AlertError = AlertOf<L, S, P>;
     type TicketIssueError = TicketIssueError<<<K::Issuing as Issuing>::Slot as TicketSlot>::Error>;
     type HelloRetryRequestWrittenState =
-        HelloRetryRequestWrittenState<B, K, L, P, Q, Z, AcceptedHello<L::State>, S::Target, G>;
+        HelloRetryRequestWrittenState<B, K, L, P, Q, Z, L::State, S::Target, G>;
     type RetriedClientHelloReadState =
-        RetriedClientHelloReadState<B, K, P, Q, Z, AcceptedHello<L::State>, S::Target, G>;
-    type ServerHelloWrittenState =
-        ServerHelloWrittenState<B, K, P, Q, Z, AcceptedHello<L::State>, S::Target, G>;
+        RetriedClientHelloReadState<B, K, P, Q, Z, L::State, S::Target, G>;
+    type ServerHelloWrittenState = ServerHelloWrittenState<B, K, P, Q, Z, L::State, S::Target, G>;
     type ServerFinishedWrittenState = ServerFinishedWrittenState<B, K, Z, S::Target>;
     type ServerHandshakeCompletedState = ServerHandshakeCompletedState<B, K::Issuing, Z>;
 
@@ -109,81 +108,58 @@ where
             .open(hello, None)
             .await
             .map_err(|source| alert(ServerAlertError::Layers { source }))?;
-        check_hello(accepted.client_hello()).map_err(alert)?;
+        let hello = CheckedClientHello::check(accepted)?;
         let selected = targets
-            .select(accepted.client_hello())
+            .select(hello.client_hello())
             .await
             .map_err(|source| alert(ServerAlertError::Target { source }))?;
-        if !selected.protocol_offered(accepted.client_hello()) {
-            return Err(alert(ServerAlertError::ProtocolNotOffered));
-        }
-        let (chosen, needs_retry) = {
-            let offer = ClientOffer::from_client_hello(accepted.client_hello());
-            let chosen = choice
-                .choose(&backend, &offer, &selected)
-                .map_err(|source| alert(ServerAlertError::NoCommonParameters { source }))?;
-            if !offer.cipher_suites().contains(&chosen.suite().suite())
-                || !offer
-                    .supported_groups()
-                    .contains(&chosen.group().algorithm())
-            {
-                return Err(alert(ServerAlertError::ChoiceNotOffered));
+        match Selection::check(&backend, hello, selected, &choice)
+            .map_err(|source| alert(source.into()))?
+        {
+            SelectionOutcome::Retry(request) => {
+                let retry = HelloRetryRequest::new(
+                    ProtocolVersion::TLS_1_2,
+                    *request.hello().client_hello().legacy_session_id(),
+                    request.suite().suite(),
+                    vec![
+                        HelloRetryRequestExtension::<Bytes>::SupportedVersions(
+                            ProtocolVersion::TLS_1_3,
+                        ),
+                        HelloRetryRequestExtension::KeyShare(request.group().algorithm()),
+                    ],
+                )
+                // invariant: two short extensions fit the block.
+                .expect("a HelloRetryRequest of two extensions");
+                let encoded = encode(retry.encoded_len(), |sink| {
+                    write_hello_retry_request(sink, &retry)
+                });
+                write_message::<S::Target, W, _, _, _>(host, &encoded).await?;
+                let written = HelloRetryRequestWritten {
+                    cipher_suite: request.suite().suite(),
+                    key_share_group: request.group().algorithm(),
+                    selected: request.selected().clone(),
+                };
+                let state = HelloRetryRequestWrittenState {
+                    backend,
+                    tickets,
+                    layers,
+                    identity,
+                    peer,
+                    clock,
+                    key_log,
+                    settings,
+                    retry: request,
+                    retry_message: encoded,
+                };
+                Ok(ServerHelloWriteOutcome::HelloRetryRequest(written, state))
             }
-            (chosen, !offer.has_key_share(chosen.group().algorithm()))
-        };
-        let suite: SupportedSuite<B> = chosen.suite();
-        let group = chosen.group();
-
-        if needs_retry {
-            let retry = HelloRetryRequest::new(
-                ProtocolVersion::TLS_1_2,
-                *accepted.client_hello().legacy_session_id(),
-                suite.suite(),
-                vec![
-                    HelloRetryRequestExtension::<Bytes>::SupportedVersions(
-                        ProtocolVersion::TLS_1_3,
-                    ),
-                    HelloRetryRequestExtension::KeyShare(group.algorithm()),
-                ],
-            )
-            // invariant: two short extensions fit the block.
-            .expect("a HelloRetryRequest of two extensions");
-            let encoded = encode(retry.encoded_len(), |sink| {
-                write_hello_retry_request(sink, &retry)
-            });
-            write_message::<S::Target, W, _, _, _>(host, &encoded).await?;
-            let transcript = Transcript::<Server, B>::new(&backend, suite.hash())
-                .add(accepted.encoded().encoded())
-                .retry(&encoded);
-            let written = HelloRetryRequestWritten {
-                cipher_suite: suite.suite(),
-                key_share_group: group.algorithm(),
-                selected: selected.clone(),
-            };
-            let state = HelloRetryRequestWrittenState {
-                backend,
-                tickets,
-                layers,
-                identity,
-                peer,
-                clock,
-                key_log,
-                settings,
-                first_accepted: accepted,
-                selected,
-                suite,
-                group,
-                transcript,
-            };
-            Ok(ServerHelloWriteOutcome::HelloRetryRequest(written, state))
-        } else {
-            let transcript = Transcript::<Server, B>::new(&backend, suite.hash());
-            let (written, state) = finish_server_hello::<B, K, L, S, P, Q, Z, G, W>(
-                host, backend, tickets, identity, peer, clock, key_log, settings, accepted,
-                selected, suite, group, transcript, false,
-            )
-            .await?;
-            Ok(ServerHelloWriteOutcome::ServerHello(written, state))
+            SelectionOutcome::Selected(selection) => {
+                let (written, state) = finish_server_hello::<B, K, L, S, P, Q, Z, G, W>(
+                    host, backend, tickets, identity, peer, clock, key_log, settings, selection,
+                )
+                .await?;
+                Ok(ServerHelloWriteOutcome::ServerHello(written, state))
+            }
         }
     }
 
@@ -200,11 +176,8 @@ where
             clock,
             key_log,
             settings,
-            first_accepted,
-            selected,
-            suite,
-            group,
-            transcript,
+            retry,
+            retry_message,
         } = state;
         let second = read_message::<S::Target, W, _, _, _>(
             host,
@@ -217,23 +190,12 @@ where
             .map_err(|source| alert(ServerAlertError::ClientHello { source }))?;
         check_session_id(hello.client_hello())?;
         let accepted = layers
-            .open(hello, Some(&first_accepted))
+            .open(hello, Some(retry.hello().accepted()))
             .await
             .map_err(|source| alert(ServerAlertError::Layers { source }))?;
-        let hello = accepted.client_hello();
-        check_hello(hello).map_err(alert)?;
-        let offer = ClientOffer::from_client_hello(hello);
-        if !offer.cipher_suites().contains(&suite.suite())
-            || !offer.supported_groups().contains(&group.algorithm())
-        {
-            return Err(alert(ServerAlertError::RetryOffer));
-        }
-        if offer.key_share_groups() != [group.algorithm()] {
-            return Err(alert(ServerAlertError::RetryKeyShare));
-        }
-        if !selected.protocol_offered(hello) {
-            return Err(alert(ServerAlertError::ProtocolNotOffered));
-        }
+        let selection = retry
+            .check_retried(&retry_message, CheckedClientHello::check(accepted)?)
+            .map_err(|source| alert(source.into()))?;
         Ok(RetriedClientHelloReadState {
             backend,
             tickets,
@@ -242,11 +204,7 @@ where
             clock,
             key_log,
             settings,
-            accepted,
-            selected,
-            suite,
-            group,
-            transcript,
+            selection,
         })
     }
 
@@ -263,15 +221,10 @@ where
             clock,
             key_log,
             settings,
-            accepted,
-            selected,
-            suite,
-            group,
-            transcript,
+            selection,
         } = state;
         finish_server_hello::<B, K, L, S, P, Q, Z, G, W>(
-            host, backend, tickets, identity, peer, clock, key_log, settings, accepted, selected,
-            suite, group, transcript, true,
+            host, backend, tickets, identity, peer, clock, key_log, settings, selection,
         )
         .await
     }
@@ -290,7 +243,7 @@ where
             key_log,
             limits,
             max_resumption_lifetime,
-            accepted,
+            hello,
             selected,
             suite,
             negotiated,
@@ -301,7 +254,6 @@ where
             handshake,
         } = state;
         move_to::<S::Target, W, _>(host, CryptoLevel::Handshake)?;
-        let hello = accepted.client_hello();
         // EncryptedExtensions.
         let mut extensions = Vec::new();
         if let Some(protocol) = &selected.application_protocol {
@@ -328,14 +280,11 @@ where
             if let Some(never) = peer.request(&selected) {
                 match never {}
             }
-            let offered =
-                hello
-                    .signature_algorithms()
-                    .ok_or(alert(ServerAlertError::MissingExtension {
-                        extension: RequiredExtension::SignatureAlgorithms,
-                    }))?;
+            let offered = hello
+                .signature_algorithms()
+                .map_err(|source| alert(source.into()))?;
             let presented = identity
-                .select(&selected, offered.as_slice())
+                .select(&selected, offered)
                 .map_err(|source| alert(ServerAlertError::NoCommonScheme { source }))?;
             let entries = presented
                 .certificates()
@@ -369,22 +318,14 @@ where
 
         // The server's Finished, then the client's.
         let (main, finished, one_rtt_send) = handshake.server_finished();
-        let client_random = hello.random();
-        key_log.log(
-            KeyLogLabel::ClientTrafficSecret0,
-            client_random,
-            main.client_traffic_secret().as_bytes(),
-        );
+        let client_random = hello.client_hello().random();
+        main.log_client_traffic_secret(&key_log, client_random);
         key_log.log(
             KeyLogLabel::ServerTrafficSecret0,
             client_random,
             one_rtt_send.0.as_bytes(),
         );
-        key_log.log(
-            KeyLogLabel::ExporterSecret,
-            client_random,
-            main.exporter_secret(),
-        );
+        main.log_exporter_secret(&key_log, client_random);
         write_message::<S::Target, W, _, _, _>(host, finished.encoded()).await?;
         let state = ServerFinishedWrittenState {
             backend,
@@ -392,7 +333,7 @@ where
             clock,
             limits,
             max_resumption_lifetime,
-            selected,
+            selected: selected.clone(),
             suite,
             local: negotiated.local,
             resumption_scope: negotiated.resumption_scope,
@@ -483,7 +424,7 @@ where
             state.moved_to_one_rtt = true;
         }
         loop {
-            if remaining_resumption_seconds(
+            if RemainingResumption::at(
                 state.authenticated_at,
                 state.clock.now(),
                 state.max_resumption_lifetime,
@@ -526,20 +467,14 @@ where
             if ticket.lifetime().seconds() == 0 {
                 continue;
             }
-            let Some(remaining_secs) = remaining_resumption_seconds(
+            let Some(remaining) = RemainingResumption::at(
                 state.authenticated_at,
                 state.clock.now(),
                 state.max_resumption_lifetime,
             ) else {
                 return Ok(None);
             };
-            let lifetime = if ticket.lifetime().seconds() > remaining_secs {
-                // invariant: `remaining_secs <= TicketLifetime::MAX.seconds()`.
-                TicketLifetime::new(remaining_secs)
-                    .expect("remaining seconds within TicketLifetime::MAX")
-            } else {
-                ticket.lifetime()
-            };
+            let lifetime = remaining.cap(ticket.lifetime());
             let mut extensions = Vec::new();
             if ticket.early_data() {
                 extensions.push(NewSessionTicketExtension::EarlyData(MaxEarlyDataSize::QUIC));

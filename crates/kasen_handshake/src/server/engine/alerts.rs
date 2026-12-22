@@ -1,6 +1,7 @@
 use super::ReadFirstClientHelloError;
 use crate::{
     alert::{AlertDescription, CallsForAlert},
+    engine::HandshakeError,
     extension::{InvalidExtensionBlockError, pre_shared_key::PskIndex},
     message::{
         certificate::{InvalidCertificateEntryError, InvalidCertificateError},
@@ -8,7 +9,13 @@ use crate::{
         codec::ReadHandshakeMessageError,
     },
     schedule::{BinderMismatchError, FinishedError},
-    server::{choice::NoCommonParametersError, identity::NoCommonSchemeError},
+    server::{
+        choice::NoCommonParametersError,
+        hello::{ClientHelloError, MissingSignatureAlgorithmsError},
+        identity::NoCommonSchemeError,
+        resumption::ResumptionError,
+        selection::{ProtocolNotOfferedError, RetryError, SelectionError},
+    },
     vector::LengthOutOfRangeError,
 };
 use nitori_crypto::{RandomError, ServerShareError};
@@ -212,6 +219,78 @@ impl<L, S, G> From<ReadFirstClientHelloError> for ServerAlertError<L, S, G> {
         match error {
             ReadFirstClientHelloError::Message { source } => Self::Message { source },
             ReadFirstClientHelloError::ClientHello { source } => Self::ClientHello { source },
+        }
+    }
+}
+
+impl<L, S, G> From<MissingSignatureAlgorithmsError> for ServerAlertError<L, S, G> {
+    fn from(_: MissingSignatureAlgorithmsError) -> Self {
+        Self::MissingExtension {
+            extension: RequiredExtension::SignatureAlgorithms,
+        }
+    }
+}
+
+fn missing<L, S, G>(extension: RequiredExtension) -> ServerAlertError<L, S, G> {
+    ServerAlertError::MissingExtension { extension }
+}
+
+impl<L, S, G, E> From<ClientHelloError> for HandshakeError<ServerAlertError<L, S, G>, E> {
+    /// A protocol violation for a legacy_session_id, an alert otherwise.
+    fn from(error: ClientHelloError) -> Self {
+        let source = match error {
+            ClientHelloError::LegacySessionId { source } => {
+                return Self::ProtocolViolation {
+                    source: source.into(),
+                };
+            }
+            ClientHelloError::UnsupportedVersion => ServerAlertError::UnsupportedVersion,
+            ClientHelloError::MissingSupportedGroups => missing(RequiredExtension::SupportedGroups),
+            ClientHelloError::MissingKeyShare => missing(RequiredExtension::KeyShare),
+            ClientHelloError::MissingPskKeyExchangeModes => {
+                missing(RequiredExtension::PskKeyExchangeModes)
+            }
+            ClientHelloError::MissingQuicTransportParameters => {
+                missing(RequiredExtension::QuicTransportParameters)
+            }
+        };
+        Self::Alert { source }
+    }
+}
+
+impl<L, S, G> From<ProtocolNotOfferedError> for ServerAlertError<L, S, G> {
+    fn from(_: ProtocolNotOfferedError) -> Self {
+        Self::ProtocolNotOffered
+    }
+}
+
+impl<L, S, G> From<SelectionError> for ServerAlertError<L, S, G> {
+    fn from(error: SelectionError) -> Self {
+        match error {
+            SelectionError::NoCommonParameters { source } => Self::NoCommonParameters { source },
+            SelectionError::SuiteNotOffered | SelectionError::GroupNotOffered => {
+                Self::ChoiceNotOffered
+            }
+            SelectionError::ProtocolNotOffered { source } => source.into(),
+        }
+    }
+}
+
+impl<L, S, G> From<RetryError> for ServerAlertError<L, S, G> {
+    fn from(error: RetryError) -> Self {
+        match error {
+            RetryError::SuiteWithdrawn | RetryError::GroupWithdrawn => Self::RetryOffer,
+            RetryError::KeyShare => Self::RetryKeyShare,
+            RetryError::ProtocolNotOffered { source } => source.into(),
+        }
+    }
+}
+
+impl<L, S, G> From<ResumptionError> for ServerAlertError<L, S, G> {
+    fn from(error: ResumptionError) -> Self {
+        match error {
+            ResumptionError::TicketIndex { index } => Self::TicketIndex { index },
+            ResumptionError::Binder { source } => Self::Binder { source },
         }
     }
 }

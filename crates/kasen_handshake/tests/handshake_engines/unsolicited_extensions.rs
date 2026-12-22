@@ -25,6 +25,11 @@ use kasen_handshake::{
     },
     role::Server,
     schedule::MainSecret,
+    server::{
+        hello::CheckedClientHello,
+        selection::{Selection, SelectionOutcome, ServerKeyAgreement},
+        targets::SelectedTarget,
+    },
     verify::CertificateVerifier,
 };
 use nitori_crypto::SigningKey as _;
@@ -229,6 +234,32 @@ fn hello_retry_request_with_unsolicited_unknown_extension_fails_with_unsupported
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
 }
 
+/// The server's side of the key exchange with the share of `group_id` in
+/// `client_hello`, through the checks a server's handshake makes.
+fn agree(client_hello: &[u8], group_id: NamedGroup) -> ServerKeyAgreement {
+    let message = client_hello
+        .to_vec()
+        .as_slice()
+        .sync_read_handshake_message_unpin(MessageLimits::default(), None)
+        .unwrap();
+    let hello = CheckedClientHello::check(AcceptedHello::decode(message, ()).unwrap()).unwrap();
+    let choice = PreferenceTable::new(
+        vec![CipherSuite::TLS_AES_128_GCM_SHA256],
+        vec![group_id],
+        GroupPreference::KeyShareFirst,
+    );
+    let selected = SelectedTarget {
+        target: (),
+        application_protocol: Some(h3()),
+    };
+    let Ok(SelectionOutcome::Selected(selection)) =
+        Selection::check(&AwsLcBackend, hello, selected, &choice)
+    else {
+        panic!("a share of the group")
+    };
+    selection.without_psk().agree_key(&AwsLcBackend).unwrap()
+}
+
 /// Writes `ServerHello`, `EncryptedExtensions`, `Certificate` (`entries`),
 /// `CertificateVerify`, and `Finished` for `client_hello` in `group`,
 /// returning the `MainSecret` needed to verify the client's `Finished`.
@@ -239,17 +270,7 @@ fn send_server_flight(
     client_hello: &[u8],
     cert_entries: Vec<CertificateEntry<Bytes>>,
 ) -> MainSecret<Server, AwsLcBackend> {
-    let backend = AwsLcBackend;
-    let parsed = read_client_hello(&mut { client_hello }).unwrap();
-    let client_share = parsed
-        .key_share()
-        .unwrap()
-        .entries()
-        .iter()
-        .find(|entry| entry.group() == group_id)
-        .unwrap();
-    let group = backend.named_group(group_id).unwrap();
-    let exchange = KeyExchange::start(&backend, group).unwrap();
+    let agreement = agree(client_hello, group_id);
     let sh = ServerHello::new(
         ProtocolVersion::TLS_1_2,
         HelloRandom([0x33; 32]),
@@ -260,7 +281,7 @@ fn send_server_flight(
             ServerHelloExtension::KeyShare(
                 KeyShareEntry::new(
                     group_id,
-                    Bytes::copy_from_slice(exchange.share().as_bytes()),
+                    Bytes::copy_from_slice(agreement.server_share().as_bytes()),
                 )
                 .unwrap(),
             ),
@@ -271,11 +292,10 @@ fn send_server_flight(
     write_server_hello(&mut sh_bytes, &sh);
     wire.server.output.levels[index(CryptoLevel::Initial)].extend_from_slice(&sh_bytes);
 
-    let shared = exchange.complete(client_share.key_exchange()).unwrap();
     let (hs, _) = transcript
         .add(client_hello)
         .early_secret()
-        .server_hello(shared, &sh_bytes);
+        .server_hello(agreement, &sh_bytes);
 
     let ee = EncryptedExtensions::new(vec![
         EncryptedExtensionsExtension::ApplicationLayerProtocolNegotiation(h3()),

@@ -7,6 +7,7 @@ use crate::{
     extension::pre_shared_key::PskIndex,
     message::message_hash::{MessageHash, codec::write_message_hash},
     role::{Client, HandshakeRole, Server},
+    server::selection::ServerKeyAgreement,
 };
 use core::marker::PhantomData;
 use nitori_crypto::{
@@ -134,8 +135,25 @@ fn handshake<R: HandshakeRole, C: TlsCrypto>(
 
 impl<C: TlsCrypto + Clone> EarlySecret<Server, C> {
     /// Adds the ServerHello the server wrote and derives the Handshake
-    /// Secret from the shared secret, which this step consumes.
+    /// Secret from the key exchange with the client share of a
+    /// [`Selection`](crate::server::selection::Selection), which this step
+    /// consumes.
+    ///
+    /// A handshake written from the pieces of [`server`](crate::server) takes
+    /// [`ServerEarlySecret::server_hello`](crate::server::selection::ServerEarlySecret::server_hello),
+    /// whose transcript is that of its selection. This step is for a server
+    /// that keeps a transcript of its own.
     pub fn server_hello(
+        self,
+        agreement: ServerKeyAgreement,
+        server_hello: &[u8],
+    ) -> (HandshakeSecret<Server, C>, HandshakeTrafficSecrets) {
+        self.server_hello_with_shared(agreement.into_shared(), server_hello)
+    }
+
+    /// [`server_hello`](Self::server_hello) with the shared secret itself,
+    /// for the traces of RFC 8448, whose ClientHello is not one of QUIC.
+    pub(crate) fn server_hello_with_shared(
         self,
         shared: Secret,
         server_hello: &[u8],
@@ -278,15 +296,17 @@ impl<C: TlsCrypto + Clone> PskEarlySecret<Server, C> {
     }
 
     /// The 0-RTT secret the server receives with, once the whole ClientHello
-    /// is in the transcript.
-    pub fn early_receive(&self) -> ZeroRttReceiveTrafficSecret {
+    /// is in the transcript. Outside the crate it comes only from
+    /// [`VerifiedResumption::admit_early_data`](crate::server::resumption::VerifiedResumption::admit_early_data).
+    pub(crate) fn early_receive(&self) -> ZeroRttReceiveTrafficSecret {
         ZeroRttReceiveTrafficSecret(self.client_early_traffic())
     }
 
     /// Adds the ServerHello the server wrote, which accepts the PSK, and
     /// derives the Handshake Secret from the shared secret, which this step
-    /// consumes.
-    pub fn server_hello(
+    /// consumes. Outside the crate it is reached through
+    /// [`ServerEarlySecret::server_hello`](crate::server::selection::ServerEarlySecret::server_hello).
+    pub(crate) fn server_hello(
         self,
         shared: Secret,
         server_hello: &[u8],

@@ -244,28 +244,47 @@ pub enum TableFullPolicy {
     EvictOldest,
 }
 
-/// Computes the whole seconds remaining until `authenticated_at +
-/// max_resumption_lifetime` at `now`, returning `None` if less than 1 second
-/// remains (or [`TicketLifetime::MAX`] when unlimited).
-pub(crate) fn remaining_resumption_seconds(
-    authenticated_at: UtcDateTime,
-    now: UtcDateTime,
-    max_resumption_lifetime: Option<Duration>,
-) -> Option<u32> {
-    let Some(limit) = max_resumption_lifetime else {
-        return Some(TicketLifetime::MAX.seconds());
-    };
-    let age = elapsed(authenticated_at, now).unwrap_or_default();
-    let remaining = limit.checked_sub(age)?;
-    let secs = remaining.as_secs();
-    if secs == 0 {
-        return None;
-    }
-    Some(
-        u32::try_from(secs)
+/// How long tickets of a session may still be valid: the whole seconds from
+/// now until `max_resumption_lifetime` after the client authenticated with a
+/// certificate, at least 1 and at most [`TicketLifetime::MAX`]
+/// (RFC 9846 §4.7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemainingResumption(TicketLifetime);
+
+impl RemainingResumption {
+    /// What remains at `now` for a client that authenticated at
+    /// `authenticated_at`, or `None` when less than 1 second does, so no
+    /// ticket may be issued. Without a limit, [`TicketLifetime::MAX`].
+    pub fn at(
+        authenticated_at: UtcDateTime,
+        now: UtcDateTime,
+        max_resumption_lifetime: Option<Duration>,
+    ) -> Option<Self> {
+        let Some(limit) = max_resumption_lifetime else {
+            return Some(Self(TicketLifetime::MAX));
+        };
+        let age = elapsed(authenticated_at, now).unwrap_or_default();
+        let secs = limit.checked_sub(age)?.as_secs();
+        if secs == 0 {
+            return None;
+        }
+        let secs = u32::try_from(secs)
             .unwrap_or(TicketLifetime::MAX.seconds())
-            .min(TicketLifetime::MAX.seconds()),
-    )
+            .min(TicketLifetime::MAX.seconds());
+        // invariant: `secs <= TicketLifetime::MAX.seconds()`.
+        Some(Self(
+            TicketLifetime::new(secs).expect("within TicketLifetime::MAX"),
+        ))
+    }
+
+    /// `lifetime`, or what remains when that is shorter.
+    pub fn cap(self, lifetime: TicketLifetime) -> TicketLifetime {
+        if lifetime.seconds() > self.0.seconds() {
+            self.0
+        } else {
+            lifetime
+        }
+    }
 }
 
 /// The length of the tickets of a [`ZeroRttOnceTicketTable`].
@@ -519,7 +538,7 @@ where
         }
         let now = self.table.clock.now();
         if self.table.settings.lifetime.seconds() == 0
-            || remaining_resumption_seconds(
+            || RemainingResumption::at(
                 self.resumable.authenticated_at,
                 now,
                 self.table.settings.max_resumption_lifetime,
@@ -563,15 +582,14 @@ impl<T, R: Random, K: Clock, Y: Synchronization, S: BuildHasher> TableSlot<T, R,
     fn store(self, psk: ResumptionPsk, ticket_age_add: u32) -> Result<Ticket, SealTicketError> {
         let settings = self.table.settings;
         let now = self.table.clock.now();
-        let remaining_secs = remaining_resumption_seconds(
+        let lifetime = RemainingResumption::at(
             self.resumable.authenticated_at,
             now,
             settings.max_resumption_lifetime,
-        );
-        let lifetime_secs = remaining_secs
-            .map(|secs| settings.lifetime.seconds().min(secs))
-            .unwrap_or(0);
-        if lifetime_secs == 0 {
+        )
+        .map(|remaining| remaining.cap(settings.lifetime))
+        .filter(|lifetime| lifetime.seconds() != 0);
+        let Some(lifetime) = lifetime else {
             // If the configured lifetime is zero or the absolute resumption
             // window elapsed between `next` and `seal`, return a zero-lifetime
             // ticket without touching the table or evicting existing entries.
@@ -582,15 +600,12 @@ impl<T, R: Random, K: Clock, Y: Synchronization, S: BuildHasher> TableSlot<T, R,
             )
             // invariant: `TICKET_LEN` is 16 bytes, within 1..=65535.
             .expect("a 16-byte ticket"));
-        }
+        };
         let key: [u8; TICKET_LEN] = self
             .table
             .random
             .random()
             .context(seal_ticket_error::RandomSnafu)?;
-        let lifetime = TicketLifetime::new(lifetime_secs)
-            // invariant: `lifetime_secs <= settings.lifetime.seconds() <= TicketLifetime::MAX.seconds()`.
-            .expect("clamped lifetime fits TicketLifetime");
         let state = TicketState {
             resumable: self.resumable,
             ticket_age_add,

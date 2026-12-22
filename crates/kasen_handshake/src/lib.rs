@@ -119,10 +119,11 @@ mod width;
 /// A step consumes the secret before it:
 ///
 /// ```compile_fail,E0382
-/// use nitori_crypto::Secret;
-/// use kasen_handshake::{crypto::TlsCrypto, role::Server, schedule::EarlySecret};
+/// use kasen_handshake::{
+///     crypto::TlsCrypto, role::Server, schedule::EarlySecret, server::selection::ServerKeyAgreement,
+/// };
 ///
-/// fn twice<C: TlsCrypto + Clone>(early: EarlySecret<Server, C>, a: Secret, b: Secret) {
+/// fn twice<C: TlsCrypto + Clone>(early: EarlySecret<Server, C>, a: ServerKeyAgreement, b: ServerKeyAgreement) {
 ///     let _ = early.server_hello(a, &[]);
 ///     let _ = early.server_hello(b, &[]);
 /// }
@@ -136,10 +137,11 @@ mod width;
 ///     message::HandshakeMessage,
 ///     role::{Client, Server},
 ///     schedule::{Authentication, EarlySecret, HandshakeSecret},
+///     server::selection::ServerKeyAgreement,
 /// };
 ///
-/// fn server<C: TlsCrypto + Clone>(early: EarlySecret<Server, C>, shared: nitori_crypto::Secret, finished: &HandshakeMessage) {
-///     let (handshake, _) = early.server_hello(shared, &[]);
+/// fn server<C: TlsCrypto + Clone>(early: EarlySecret<Server, C>, agreement: ServerKeyAgreement, finished: &HandshakeMessage) {
+///     let (handshake, _) = early.server_hello(agreement, &[]);
 ///     let (master, _, _) = handshake.server_finished();
 ///     let _ = master.client_finished(finished);
 /// }

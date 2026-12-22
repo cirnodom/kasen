@@ -617,6 +617,8 @@ mod failures;
 mod full_handshake;
 #[path = "handshake_engines/handshake_steps.rs"]
 mod handshake_steps;
+#[path = "handshake_engines/hostile_client.rs"]
+mod hostile_client;
 #[path = "handshake_engines/layers_state.rs"]
 mod layers_state;
 #[path = "handshake_engines/post_handshake.rs"]

@@ -1,0 +1,173 @@
+//! The ClientHello a server may continue with.
+//!
+//! [`CheckedClientHello::check`] is the only way to the value that the rest
+//! of a server's checks take: [`Selection`](crate::server::selection::Selection)
+//! is made from it, and so is every key of the handshake. It checks one
+//! message; it reads and writes nothing.
+
+use crate::{
+    engine::LegacySessionIdError,
+    extension::{pre_shared_key::OfferedPsks, psk_key_exchange_modes::PskKeyExchangeMode},
+    message::{
+        HandshakeMessage,
+        client_hello::{ClientHello, ClientHelloExtension},
+    },
+    server::{choice::ClientOffer, layers::AcceptedHello},
+    version::ProtocolVersion,
+};
+use bytes::Bytes;
+use nitori_crypto::SignatureScheme;
+use snafu::Snafu;
+
+/// A ClientHello a server may continue with: its legacy_session_id is empty
+/// (RFC 9001 §8.4), it offers TLS 1.3 (RFC 9846 §4.3.1), and it has
+/// `supported_groups`, `key_share`, `quic_transport_parameters` and, with
+/// `pre_shared_key`, `psk_key_exchange_modes` (RFC 9846 §9.2, §4.3.9,
+/// RFC 9001 §8.2).
+///
+/// `S` is the state of the layers that opened it.
+#[derive(Clone, Debug)]
+pub struct CheckedClientHello<S = ()> {
+    accepted: AcceptedHello<S>,
+    transport_parameters: Bytes,
+}
+
+impl<S> CheckedClientHello<S> {
+    /// Checks the ClientHello the layers handed over.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientHelloError`], which converts into the
+    /// [`HandshakeError`](crate::engine::HandshakeError) of a server.
+    pub fn check(accepted: AcceptedHello<S>) -> Result<Self, ClientHelloError> {
+        let hello = accepted.client_hello();
+        LegacySessionIdError::check(*hello.legacy_session_id())?;
+        let tls13 = hello.extensions().iter().any(|extension| {
+            matches!(extension, ClientHelloExtension::SupportedVersions(versions)
+                if versions.as_slice().contains(&ProtocolVersion::TLS_1_3))
+        });
+        if !tls13 {
+            return UnsupportedVersionSnafu.fail();
+        }
+        if hello.supported_groups().is_none() {
+            return MissingSupportedGroupsSnafu.fail();
+        }
+        if hello.key_share().is_none() {
+            return MissingKeyShareSnafu.fail();
+        }
+        if hello.pre_shared_key().is_some() && psk_modes(hello).is_none() {
+            return MissingPskKeyExchangeModesSnafu.fail();
+        }
+        let transport_parameters = hello
+            .extensions()
+            .iter()
+            .find_map(|extension| match extension {
+                ClientHelloExtension::QuicTransportParameters(data) => Some(data.data().clone()),
+                _ => None,
+            })
+            .ok_or(ClientHelloError::MissingQuicTransportParameters)?;
+        Ok(Self {
+            accepted,
+            transport_parameters,
+        })
+    }
+
+    /// What the layers handed over, which opens a second ClientHello.
+    pub fn accepted(&self) -> &AcceptedHello<S> {
+        &self.accepted
+    }
+
+    /// The decoded ClientHello.
+    pub fn client_hello(&self) -> &ClientHello<Bytes> {
+        self.accepted.client_hello()
+    }
+
+    /// The message as it goes into the transcript.
+    pub fn encoded(&self) -> &HandshakeMessage {
+        self.accepted.encoded()
+    }
+
+    /// The cipher suites, groups and key shares the client offers.
+    pub fn offer(&self) -> ClientOffer<'_> {
+        ClientOffer::from_client_hello(self.client_hello())
+    }
+
+    /// The client's `quic_transport_parameters`.
+    pub fn transport_parameters(&self) -> &Bytes {
+        &self.transport_parameters
+    }
+
+    /// Whether the client names psk_dhe_ke, the one PSK mode a server
+    /// takes. Without it the server neither resumes nor issues tickets
+    /// (RFC 9846 §4.3.9).
+    pub fn psk_dhe(&self) -> bool {
+        psk_modes(self.client_hello())
+            .is_some_and(|modes| modes.contains(&PskKeyExchangeMode::PSK_DHE_KE))
+    }
+
+    /// The PSKs to open tickets for: those of `pre_shared_key`, when
+    /// [`psk_dhe`](Self::psk_dhe).
+    pub fn offered_psks(&self) -> Option<&OfferedPsks<Bytes>> {
+        self.client_hello()
+            .pre_shared_key()
+            .filter(|_| self.psk_dhe())
+    }
+
+    /// The signature schemes, which a server that authenticates with a
+    /// certificate requires (RFC 9846 §9.2).
+    ///
+    /// # Errors
+    ///
+    /// [`MissingSignatureAlgorithmsError`] without `signature_algorithms`.
+    pub fn signature_algorithms(
+        &self,
+    ) -> Result<&[SignatureScheme], MissingSignatureAlgorithmsError> {
+        self.client_hello()
+            .signature_algorithms()
+            .map(|schemes| schemes.as_slice())
+            .ok_or(MissingSignatureAlgorithmsError)
+    }
+}
+
+/// The `psk_key_exchange_modes` of a ClientHello.
+fn psk_modes(hello: &ClientHello<Bytes>) -> Option<&[PskKeyExchangeMode]> {
+    hello
+        .extensions()
+        .iter()
+        .find_map(|extension| match extension {
+            ClientHelloExtension::PskKeyExchangeModes(modes) => Some(modes.as_slice()),
+            _ => None,
+        })
+}
+
+/// A ClientHello lacks `signature_algorithms`, which a server that presents
+/// a certificate requires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
+#[snafu(display("ClientHello lacks signature_algorithms"))]
+pub struct MissingSignatureAlgorithmsError;
+
+/// Failures of [`CheckedClientHello::check`].
+#[derive(Debug, Snafu)]
+pub enum ClientHelloError {
+    /// The legacy_session_id is not empty, a PROTOCOL_VIOLATION of QUIC.
+    #[snafu(transparent)]
+    LegacySessionId {
+        /// The session ID.
+        source: LegacySessionIdError,
+    },
+    /// TLS 1.3 is not in `supported_versions`.
+    #[snafu(display("ClientHello does not offer TLS 1.3"))]
+    UnsupportedVersion,
+    /// There is no `supported_groups`.
+    #[snafu(display("ClientHello lacks supported_groups"))]
+    MissingSupportedGroups,
+    /// There is no `key_share`.
+    #[snafu(display("ClientHello lacks key_share"))]
+    MissingKeyShare,
+    /// There is `pre_shared_key` without `psk_key_exchange_modes`.
+    #[snafu(display("ClientHello lacks psk_key_exchange_modes"))]
+    MissingPskKeyExchangeModes,
+    /// There is no `quic_transport_parameters`.
+    #[snafu(display("ClientHello lacks quic_transport_parameters"))]
+    MissingQuicTransportParameters,
+}

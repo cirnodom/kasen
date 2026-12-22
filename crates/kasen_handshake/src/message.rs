@@ -475,8 +475,13 @@ pub mod codec {
     /// [`read_handshake_message`] for a step of a handshake that receives
     /// only the types in `expected`: a message of another type fails with
     /// [`UnexpectedMessageError`] before its body is read, and the limits of
-    /// the other types do not apply.
-    pub(crate) async fn read_expected_handshake_message<F: Read<Metadata = ()>>(
+    /// the other types do not apply. `hash` bounds a Finished, so it matters
+    /// only when `expected` has that type.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadHandshakeMessageError`].
+    pub async fn read_expected_handshake_message<F: Read<Metadata = ()>>(
         io: &mut impl ReceiverAccess<Family = F>,
         limits: MessageLimits,
         hash: Option<HashAlgorithm>,

@@ -305,8 +305,17 @@ pub struct LegacySessionIdError {
 }
 
 impl LegacySessionIdError {
-    /// Checks that `session_id` is empty.
-    pub(crate) fn check(session_id: LegacySessionId) -> Result<(), Self> {
+    /// Checks that `session_id` is empty (RFC 9001 §8.4).
+    ///
+    /// [`CheckedClientHello::check`](crate::server::hello::CheckedClientHello::check)
+    /// makes this check on the ClientHello the layers hand over. A server
+    /// whose layers can fail or replace the session ID also makes it on a
+    /// second ClientHello as received, before it opens the layers.
+    ///
+    /// # Errors
+    ///
+    /// The session ID, if it is not empty.
+    pub fn check(session_id: LegacySessionId) -> Result<(), Self> {
         if session_id == LegacySessionId::EMPTY {
             return Ok(());
         }

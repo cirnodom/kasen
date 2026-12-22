@@ -38,8 +38,9 @@
 
 use crate::{
     crypto::TlsCrypto,
+    key_log::{KeyLog, KeyLogLabel},
     message::{
-        HandshakeMessage,
+        HandshakeMessage, HelloRandom,
         certificate_verify::codec::read_certificate_verify,
         finished::{
             Finished,
@@ -62,6 +63,8 @@ use snafu::{ResultExt, Snafu, ensure};
 
 mod client;
 mod early;
+#[cfg(test)]
+mod tests;
 
 pub use client::{
     Authenticated, Authentication, AwaitingCertificateAuthentication, CertificateVerifyError,
@@ -364,10 +367,32 @@ impl<C: TlsCrypto> MainParts<C> {
 }
 
 impl<C: TlsCrypto + Clone> MainSecret<Server, C> {
-    /// The client's 1-RTT secret, which the server receives with only once
-    /// the client's Finished is verified, for a key log.
-    pub(crate) fn client_traffic_secret(&self) -> &TrafficSecret {
-        &self.withheld
+    /// Gives `key_log` the client's 1-RTT secret, which the server itself
+    /// receives with only once the client's Finished is verified
+    /// (RFC 9001 §5.7).
+    pub fn log_client_traffic_secret<K: KeyLog + ?Sized>(
+        &self,
+        key_log: &K,
+        client_random: &HelloRandom,
+    ) {
+        key_log.log(
+            KeyLogLabel::ClientTrafficSecret0,
+            client_random,
+            self.withheld.as_bytes(),
+        );
+    }
+
+    /// Gives `key_log` the exporter_secret.
+    pub fn log_exporter_secret<K: KeyLog + ?Sized>(
+        &self,
+        key_log: &K,
+        client_random: &HelloRandom,
+    ) {
+        key_log.log(
+            KeyLogLabel::ExporterSecret,
+            client_random,
+            self.exporter_secret(),
+        );
     }
 
     /// Checks the client's Finished and adds it: the handshake is complete,
