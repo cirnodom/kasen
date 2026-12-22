@@ -15,7 +15,7 @@ use nitori_crypto::SignatureScheme;
 use snafu::{ResultExt, Snafu};
 
 /// The lengths an extension block of a CertificateRequest may have.
-const BLOCK: core::ops::RangeInclusive<usize> = 2..=Width::U16.max();
+const BLOCK: core::ops::RangeInclusive<usize> = 0..=Width::U16.max();
 
 /// A CertificateRequest.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -68,9 +68,10 @@ impl<C: AsRef<[u8]>> CertificateRequest<C> {
     /// # Errors
     ///
     /// [`InvalidCertificateRequestError::Context`] for a context above 255 bytes,
-    /// and [`InvalidCertificateRequestError::Extensions`] for an extension type
-    /// that appears twice or a block outside
-    /// 2 to 65535 bytes.
+    /// [`InvalidCertificateRequestError::Extensions`] for an extension type
+    /// that appears twice or a block above 65535 bytes, and
+    /// [`InvalidCertificateRequestError::MissingSignatureAlgorithms`] without
+    /// `signature_algorithms`.
     pub fn new(
         certificate_request_context: C,
         extensions: Vec<CertificateRequestExtension<C>>,
@@ -81,6 +82,7 @@ impl<C: AsRef<[u8]>> CertificateRequest<C> {
         )
         .context(invalid_certificate_request::ContextSnafu)?;
         check_block(&extensions, BLOCK).context(invalid_certificate_request::ExtensionsSnafu)?;
+        MissingSignatureAlgorithmsError::check(&extensions)?;
         Ok(Self {
             certificate_request_context,
             extensions,
@@ -117,6 +119,24 @@ impl<C> CertificateRequest<C> {
     }
 }
 
+/// A CertificateRequest lacks `signature_algorithms`, which it must carry
+/// (RFC 9846 §4.4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
+#[snafu(display("CertificateRequest lacks signature_algorithms"))]
+pub struct MissingSignatureAlgorithmsError;
+
+impl MissingSignatureAlgorithmsError {
+    fn check<C>(extensions: &[CertificateRequestExtension<C>]) -> Result<(), Self> {
+        let present = extensions.iter().any(|extension| {
+            matches!(
+                extension,
+                CertificateRequestExtension::SignatureAlgorithms(_)
+            )
+        });
+        if present { Ok(()) } else { Err(Self) }
+    }
+}
+
 /// Failures of [`CertificateRequest::new`].
 #[derive(Debug, Snafu)]
 #[snafu(module(invalid_certificate_request), visibility(pub(crate)))]
@@ -132,6 +152,12 @@ pub enum InvalidCertificateRequestError {
     Extensions {
         /// Why.
         source: InvalidExtensionBlockError,
+    },
+    /// There is no `signature_algorithms`.
+    #[snafu(transparent)]
+    MissingSignatureAlgorithms {
+        /// The failure.
+        source: MissingSignatureAlgorithmsError,
     },
 }
 
@@ -170,8 +196,8 @@ pub mod codec {
     //! Reading and writing CertificateRequest messages.
 
     use super::{
-        BLOCK, CertificateRequest, CertificateRequestDisallowedExtension,
-        CertificateRequestExtension,
+        CertificateRequest, CertificateRequestDisallowedExtension, CertificateRequestExtension,
+        MissingSignatureAlgorithmsError,
     };
     use crate::{
         alert::AlertDescription,
@@ -183,8 +209,8 @@ pub mod codec {
         },
         message::{HandshakeType, ReadHeaderError, read_body},
         vector::{
-            ExcessBytesError, LengthOutOfRangeError, ReadVectorError, read_vector, write_header,
-            write_length, write_vector,
+            ExcessBytesError, ReadVectorError, read_vector, write_header, write_length,
+            write_vector,
         },
         width::Width,
     };
@@ -216,7 +242,6 @@ pub mod codec {
         use read_certificate_request_error::*;
         let certificate_request_context = read_vector(src, Width::U8).context(ContextSnafu)?;
         let block = read_extension_block(src).context(ExtensionsSnafu)?;
-        LengthOutOfRangeError::check(block.remaining(), BLOCK).context(ExtensionsLengthSnafu)?;
         let mut block = BlockReader::new(block);
         let mut extensions = Vec::new();
         while let Some((extension_type, mut data)) = block.next().context(ExtensionsSnafu)? {
@@ -246,6 +271,7 @@ pub mod codec {
                 return Err(ReadCertificateRequestError::ExtensionExcess { extension, source });
             }
         }
+        MissingSignatureAlgorithmsError::check(&extensions)?;
         Ok(CertificateRequest {
             certificate_request_context,
             extensions,
@@ -280,12 +306,6 @@ pub mod codec {
             /// The failure.
             source: ReadExtensionBlockError,
         },
-        /// The extension block is shorter than 2 bytes.
-        #[snafu(display("CertificateRequest extension block length out of range"))]
-        ExtensionsLength {
-            /// The broken range.
-            source: LengthOutOfRangeError,
-        },
         /// A recognized extension that this message may not carry.
         #[snafu(transparent)]
         ExtensionNotAllowed {
@@ -318,12 +338,19 @@ pub mod codec {
             /// The failure.
             source: ReadCodePointListError,
         },
+        /// There is no `signature_algorithms`.
+        #[snafu(transparent)]
+        MissingSignatureAlgorithms {
+            /// The failure.
+            source: MissingSignatureAlgorithmsError,
+        },
     }
 
     impl ReadCertificateRequestError {
         /// The alert the failure calls for: illegal_parameter for a type that
         /// appears twice, for a recognized extension this message may not
         /// carry and for the rules within an extension that name it,
+        /// missing_extension without `signature_algorithms` (RFC 9846 §9.2),
         /// decode_error for every failure to decode.
         pub fn alert(&self) -> AlertDescription {
             match self {
@@ -331,9 +358,9 @@ pub mod codec {
                 Self::Extensions { source } => source.alert(),
                 Self::ServerName { source } => source.alert(),
                 Self::ExtensionNotAllowed { source } => source.alert(),
+                Self::MissingSignatureAlgorithms { .. } => AlertDescription::MISSING_EXTENSION,
                 Self::Excess { .. }
                 | Self::Context { .. }
-                | Self::ExtensionsLength { .. }
                 | Self::ExtensionExcess { .. }
                 | Self::SignatureAlgorithms { .. }
                 | Self::SignatureAlgorithmsCert { .. } => AlertDescription::DECODE_ERROR,
@@ -372,7 +399,7 @@ pub mod codec {
 #[cfg(test)]
 mod tests {
     use super::{
-        CertificateRequestExtension,
+        CertificateRequest, CertificateRequestExtension, InvalidCertificateRequestError,
         codec::{ReadCertificateRequestError, read_certificate_request, write_certificate_request},
     };
     use crate::{
@@ -389,17 +416,35 @@ mod tests {
     fn request_rules() {
         let algorithms = extension(13, &[0x00, 0x02, 0x08, 0x04]);
         read(&algorithms).unwrap();
-        let error = read(&[]).unwrap_err();
-        assert!(matches!(
-            error,
-            ReadCertificateRequestError::ExtensionsLength { .. }
-        ));
+        // An empty block, and one of other extensions only.
+        for extensions in [&[][..], &extension(18, &[])] {
+            let error = read(extensions).unwrap_err();
+            assert!(matches!(
+                error,
+                ReadCertificateRequestError::MissingSignatureAlgorithms { .. }
+            ));
+            assert_eq!(error.alert(), AlertDescription::MISSING_EXTENSION);
+        }
         let error = read(&concat(&[&algorithms, &extension(51, &[])])).unwrap_err();
         assert!(matches!(
             error,
             ReadCertificateRequestError::ExtensionNotAllowed { .. }
         ));
         assert_eq!(error.alert(), AlertDescription::ILLEGAL_PARAMETER);
+    }
+
+    #[test]
+    fn a_request_is_not_built_without_signature_algorithms() {
+        for extensions in [
+            vec![],
+            vec![CertificateRequestExtension::SignedCertificateTimestamp],
+        ] {
+            let error = CertificateRequest::<&[u8]>::new(&[], extensions).unwrap_err();
+            assert!(matches!(
+                error,
+                InvalidCertificateRequestError::MissingSignatureAlgorithms { .. }
+            ));
+        }
     }
 
     #[test]

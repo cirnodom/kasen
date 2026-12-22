@@ -163,6 +163,9 @@ fn finished_is_limited_by_the_hash() {
         .sync_read_handshake_message_unpin(MessageLimits::default(), Some(HashAlgorithm::Sha256))
         .unwrap_err();
     assert!(matches!(error, ReadHandshakeMessageError::TooLong { .. }));
+    // The length is that of the hash, so a longer one is a decoding failure
+    // like a shorter one (RFC 9846 §4.5.3, §6).
+    assert_eq!(error.alert(), AlertDescription::DECODE_ERROR);
 }
 
 #[test]

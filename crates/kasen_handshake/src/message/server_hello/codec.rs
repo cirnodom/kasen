@@ -9,8 +9,8 @@ use crate::{
     alert::AlertDescription,
     cipher_suite::CipherSuite,
     extension::{
-        BlockEntry as _, BlockReader, ExtensionNotAllowedError, ReadExtensionBlockError,
-        RestrictedExtension, UnknownExtension,
+        BlockEntry as _, BlockReader, ExtensionNotAllowedError, ExtensionType,
+        ReadExtensionBlockError, RestrictedExtension, UnknownExtension,
         cookie::codec::read_cookie,
         excess,
         key_share::codec::{ReadKeyShareEntryError, read_key_share_entry},
@@ -67,10 +67,20 @@ fn read_server_hello_message_body<S: Buf + SplitTo>(
     if read_u8(src).context(CompressionMethodSnafu)? != 0 {
         return CompressionMethodNotNullSnafu.fail();
     }
+    let retry = random == HELLO_RETRY_REQUEST_RANDOM;
+    // The version is settled before the rules of TLS 1.3 apply (RFC 9846
+    // §4.2.3). A ServerHello of an earlier version may end here, or have a
+    // block too short to hold supported_versions. A HelloRetryRequest exists
+    // only in TLS 1.3.
+    if !retry && !src.has_remaining() {
+        return SupportedVersionsAbsentSnafu.fail();
+    }
     let block = read_extension_block(src).context(ExtensionsSnafu)?;
+    if !retry && block.remaining() < *BLOCK.start() {
+        return SupportedVersionsAbsentSnafu.fail();
+    }
     LengthOutOfRangeError::check(block.remaining(), BLOCK).context(ExtensionsLengthSnafu)?;
     let mut block = BlockReader::new(block);
-    let retry = random == HELLO_RETRY_REQUEST_RANDOM;
     let mut server = Vec::new();
     let mut retry_extensions = Vec::new();
     while let Some((extension_type, mut data)) = block.next().context(ExtensionsSnafu)? {
@@ -84,7 +94,12 @@ fn read_server_hello_message_body<S: Buf + SplitTo>(
         };
         match retry {
             false => {
-                server.push(read_server_extension(restricted, &mut data)?);
+                server.push(match read_server_extension(restricted, &mut data) {
+                    Err(ReadServerHelloMessageError::ExtensionNotAllowed { source }) => {
+                        return Err(refuse_server_extension(source, &server, block));
+                    }
+                    read => read?,
+                });
                 let left = data.remaining();
                 let of = super::ServerHelloStructuredExtension::of;
                 if let Some((extension, source)) = excess(restricted, left, of) {
@@ -119,6 +134,34 @@ fn read_server_hello_message_body<S: Buf + SplitTo>(
             extensions: retry_extensions,
         }),
     })
+}
+
+/// The failure for a ServerHello with the extension `refused`, which it may
+/// not carry: `refused` only for a ServerHello of TLS 1.3, one with
+/// `supported_versions` among the extensions `before` it or in the `rest` of
+/// the block (RFC 9846 §4.2.3).
+fn refuse_server_extension<B: Buf + SplitTo>(
+    refused: ExtensionNotAllowedError<ServerHelloDisallowedExtension>,
+    before: &[ServerHelloExtension<B>],
+    mut rest: BlockReader<B>,
+) -> ReadServerHelloMessageError {
+    let mut versions = before
+        .iter()
+        .any(|extension| matches!(extension, ServerHelloExtension::SupportedVersions(_)));
+    loop {
+        match rest.next() {
+            Ok(Some((extension_type, _))) => {
+                versions |= extension_type == ExtensionType::SUPPORTED_VERSIONS;
+            }
+            Ok(None) => break,
+            Err(source) => return ReadServerHelloMessageError::Extensions { source },
+        }
+    }
+    if versions {
+        refused.into()
+    } else {
+        ReadServerHelloMessageError::SupportedVersionsAbsent
+    }
 }
 
 /// Reads the data of a recognized extension of a ServerHello.
@@ -234,8 +277,14 @@ pub enum ReadServerHelloMessageError {
         /// The failure.
         source: ReadExtensionBlockError,
     },
-    /// The extension block is shorter than 6 bytes.
-    #[snafu(display("ServerHello extension block length out of range"))]
+    /// A ServerHello without `supported_versions` that has no extension
+    /// block, one shorter than 6 bytes, or a recognized extension that a
+    /// ServerHello of TLS 1.3 may not carry: it is of TLS 1.2 or earlier
+    /// (RFC 9846 §4.2.3).
+    #[snafu(display("ServerHello has no supported_versions"))]
+    SupportedVersionsAbsent,
+    /// The extension block of a HelloRetryRequest is shorter than 6 bytes.
+    #[snafu(display("HelloRetryRequest extension block length out of range"))]
     ExtensionsLength {
         /// The broken range.
         source: LengthOutOfRangeError,
@@ -305,7 +354,8 @@ pub enum ReadServerHelloMessageError {
 impl ReadServerHelloMessageError {
     /// The alert the failure calls for.
     ///
-    /// protocol_version for a legacy_version other than TLS 1.2
+    /// protocol_version for a legacy_version other than TLS 1.2 and for a
+    /// ServerHello of an earlier version without `supported_versions`
     /// (RFC 9846 §4.2.3); illegal_parameter for a compression method
     /// other than 0, for a type that appears twice and for a recognized
     /// extension this message may not carry (§4.3); decode_error for
@@ -313,7 +363,9 @@ impl ReadServerHelloMessageError {
     pub fn alert(&self) -> AlertDescription {
         match self {
             Self::Header { source } => source.alert(),
-            Self::LegacyVersionNotTls12 { .. } => AlertDescription::PROTOCOL_VERSION,
+            Self::LegacyVersionNotTls12 { .. } | Self::SupportedVersionsAbsent => {
+                AlertDescription::PROTOCOL_VERSION
+            }
             Self::CompressionMethodNotNull => AlertDescription::ILLEGAL_PARAMETER,
             Self::Extensions { source } => source.alert(),
             Self::ExtensionNotAllowed { source } => source.alert(),

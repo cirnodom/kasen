@@ -314,3 +314,24 @@ fn a_hello_of_an_earlier_version_is_a_protocol_version_error() {
     assert!(matches!(error, ReadClientHelloError::ExtensionsAbsent));
     assert_eq!(error.alert(), AlertDescription::PROTOCOL_VERSION);
 }
+
+/// A block of 7 bytes, the shortest a ClientHello may have (RFC 9846
+/// §4.2.2), reads, so what it lacks is judged as a missing extension.
+#[test]
+fn an_extension_block_may_be_7_bytes() {
+    let block = extension(43, &[0x02, 0x03, 0x04]);
+    assert_eq!(block.len(), 7);
+    let bytes = client_hello(&block);
+    let hello = read(&bytes).unwrap();
+    assert!(hello.supported_groups().is_none());
+    let mut output = Vec::new();
+    write_client_hello(&mut output, &hello);
+    assert_eq!(output, bytes);
+
+    let error = read(&client_hello(&extension(0x7777, &[0; 2]))).unwrap_err();
+    assert!(matches!(
+        error,
+        ReadClientHelloError::ExtensionsLength { .. }
+    ));
+    assert_eq!(error.alert(), AlertDescription::DECODE_ERROR);
+}

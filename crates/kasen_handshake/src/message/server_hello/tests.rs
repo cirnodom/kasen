@@ -5,6 +5,7 @@ use super::{
 use crate::{
     alert::AlertDescription,
     cipher_suite::CipherSuite,
+    extension::ReadExtensionBlockError,
     message::LegacySessionId,
     test_support::{concat, extension, message, vector},
     version::ProtocolVersion,
@@ -164,5 +165,87 @@ fn a_legacy_version_other_than_tls_1_2_is_a_protocol_version_error() {
                 if version == ProtocolVersion::TLS_1_3
         ));
         assert_eq!(error.alert(), AlertDescription::PROTOCOL_VERSION);
+    }
+}
+
+/// A ServerHello of an earlier version has no `supported_versions`, whatever
+/// else its extension block holds or lacks (RFC 9846 §4.2.3).
+#[test]
+fn a_server_hello_of_an_earlier_version_is_a_protocol_version_error() {
+    // The body up to the extension block, as TLS 1.2 may end it.
+    let body = concat(&[&[0x03, 0x03], &[7; 32], &[0], &[0xc0, 0x2f], &[0]]);
+    let renegotiation = extension(0xff01, &[0]);
+    let master_secret = extension(23, &[]);
+    let name = extension(0, &[]);
+    let protocol = extension(16, &[0x00, 0x03, 0x02, b'h', b'3']);
+    let hellos = [
+        message(2, &body),
+        server_hello(&[7; 32], 0, &[]),
+        server_hello(&[7; 32], 0, &master_secret),
+        server_hello(&[7; 32], 0, &renegotiation),
+        server_hello(&[7; 32], 0, &concat(&[&name, &renegotiation])),
+        server_hello(&[7; 32], 0, &concat(&[&protocol, &renegotiation])),
+        server_hello(&[7; 32], 0, &concat(&[&renegotiation, &protocol])),
+    ];
+    for bytes in hellos {
+        let error = read(bytes).unwrap_err();
+        assert!(
+            matches!(error, ReadServerHelloMessageError::SupportedVersionsAbsent),
+            "{error:?}"
+        );
+        assert_eq!(error.alert(), AlertDescription::PROTOCOL_VERSION);
+    }
+}
+
+/// With `supported_versions` anywhere in the block, an extension a
+/// ServerHello may not carry stays an illegal_parameter.
+#[test]
+fn a_tls_1_3_server_hello_may_not_carry_protocol_names() {
+    let protocol = extension(16, &[0x00, 0x03, 0x02, b'h', b'3']);
+    for block in [concat(&[VERSION, &protocol]), concat(&[&protocol, VERSION])] {
+        let error = read(server_hello(&[7; 32], 0, &block)).unwrap_err();
+        let ReadServerHelloMessageError::ExtensionNotAllowed { source } = &error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(
+            source.extension(),
+            super::ServerHelloDisallowedExtension::ApplicationLayerProtocolNegotiation
+        );
+        assert_eq!(error.alert(), AlertDescription::ILLEGAL_PARAMETER);
+    }
+}
+
+/// The rest of the block is still read after an extension that is not
+/// allowed.
+#[test]
+fn a_broken_block_after_a_refused_extension_is_a_block_error() {
+    let name = extension(0, &[]);
+    let error = read(server_hello(&[7; 32], 0, &concat(&[&name, &name]))).unwrap_err();
+    assert!(matches!(
+        error,
+        ReadServerHelloMessageError::Extensions {
+            source: ReadExtensionBlockError::Duplicate { .. }
+        }
+    ));
+    assert_eq!(error.alert(), AlertDescription::ILLEGAL_PARAMETER);
+    let error = read(server_hello(&[7; 32], 0, &concat(&[&name, &[0x00, 0x2b]]))).unwrap_err();
+    assert!(matches!(
+        error,
+        ReadServerHelloMessageError::Extensions { .. }
+    ));
+    assert_eq!(error.alert(), AlertDescription::DECODE_ERROR);
+}
+
+/// A HelloRetryRequest exists only in TLS 1.3, so a short block of one is a
+/// decode_error.
+#[test]
+fn a_short_retry_block_is_a_decode_error() {
+    for block in [&[][..], &extension(23, &[])] {
+        let error = read(server_hello(&HELLO_RETRY_REQUEST_RANDOM.0, 0, block)).unwrap_err();
+        assert!(matches!(
+            error,
+            ReadServerHelloMessageError::ExtensionsLength { .. }
+        ));
+        assert_eq!(error.alert(), AlertDescription::DECODE_ERROR);
     }
 }

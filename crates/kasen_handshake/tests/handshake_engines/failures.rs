@@ -242,6 +242,38 @@ fn a_client_hello_without_tls_1_3_fails_with_protocol_version() {
     assert_eq!(alert_of(end), AlertDescription::PROTOCOL_VERSION);
 }
 
+/// An extension block of 7 bytes is of the syntax (RFC 9846 §4.2.2), so the
+/// ClientHello is judged by what it lacks.
+#[test]
+fn a_client_hello_of_supported_versions_alone_fails_with_missing_extension() {
+    let endpoints = Endpoints::new();
+    let connection = connect!(&endpoints, Wire::new(), "example.com", |from,
+                                                                       _,
+                                                                       bytes: &mut Vec<
+        u8,
+    >| {
+        if from == Sender::Client
+            && messages(bytes).first().map(|m| m.0) == Some(HandshakeType::CLIENT_HELLO)
+        {
+            let mut hello = vec![1, 0, 0, 50, 0x03, 0x03];
+            hello.extend([0x11; 32]);
+            // No session ID, one suite, the null compression method, and
+            // supported_versions with TLS 1.3 alone.
+            hello.extend([0, 0x00, 0x02, 0x13, 0x01, 0x01, 0x00]);
+            hello.extend([0x00, 0x07, 0x00, 0x2b, 0x00, 0x03, 0x02, 0x03, 0x04]);
+            *bytes = hello;
+        }
+    });
+    let end = connection.server_end;
+    assert!(matches!(
+        end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
+        Some(ServerAlertError::ClientHelloRequirement {
+            source: ClientHelloRequirementError::MissingSignatureAlgorithms { .. }
+        })
+    ));
+    assert_eq!(alert_of(end), AlertDescription::MISSING_EXTENSION);
+}
+
 #[test]
 fn a_client_hello_without_transport_parameters_fails_with_missing_extension() {
     let endpoints = Endpoints::new();

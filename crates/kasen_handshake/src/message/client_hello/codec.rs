@@ -230,7 +230,7 @@ pub enum ReadClientHelloError {
         /// The failure.
         source: ReadExtensionBlockError,
     },
-    /// The extension block is shorter than 8 bytes.
+    /// The extension block is shorter than 7 bytes.
     #[snafu(display("ClientHello extension block length out of range"))]
     ExtensionsLength {
         /// The broken range.

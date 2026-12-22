@@ -134,7 +134,7 @@ impl<C: AsRef<[u8]>> BlockEntry for ClientHelloExtension<C> {
 }
 
 /// The lengths an extension block of a ClientHello may have.
-const BLOCK: core::ops::RangeInclusive<usize> = 8..=Width::U16.max();
+const BLOCK: core::ops::RangeInclusive<usize> = 7..=Width::U16.max();
 
 impl<C: AsRef<[u8]>> ClientHello<C> {
     /// The ClientHello with these fields.
@@ -145,7 +145,7 @@ impl<C: AsRef<[u8]>> ClientHello<C> {
     /// # Errors
     ///
     /// [`InvalidClientHelloError::Extensions`] for an extension type that appears
-    /// twice or a block outside 8 to 65535
+    /// twice or a block outside 7 to 65535
     /// bytes, and [`InvalidClientHelloError::PreSharedKeyNotLast`] if
     /// `pre_shared_key` is not the last extension.
     pub fn new(

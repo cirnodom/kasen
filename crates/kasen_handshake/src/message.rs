@@ -587,12 +587,16 @@ pub mod codec {
     impl<E> ReadHandshakeMessageError<E> {
         /// The alert the failure calls for: unexpected_message for a type
         /// that is not received, illegal_parameter for a message above its
-        /// limit, decode_error for a stream that ends within a message and
+        /// limit, but decode_error for a Finished above the length of the
+        /// hash, which is not of its syntax (RFC 9846 §4.5.3, §6); decode_error for a stream that ends within a message and
         /// internal_error when the receiver fails.
         pub fn alert(&self) -> AlertDescription {
             match self {
                 Self::Unexpected { .. } => AlertDescription::UNEXPECTED_MESSAGE,
-                Self::TooLong { .. } => AlertDescription::ILLEGAL_PARAMETER,
+                Self::TooLong { source } => match source.message_type() {
+                    ReceivedMessageType::Finished => AlertDescription::DECODE_ERROR,
+                    _ => AlertDescription::ILLEGAL_PARAMETER,
+                },
                 Self::Header { source } | Self::Body { source } => match source {
                     ReadArrayError::Incomplete { .. } => AlertDescription::DECODE_ERROR,
                     ReadArrayError::Receiver { .. } => AlertDescription::INTERNAL_ERROR,

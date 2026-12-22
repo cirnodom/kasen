@@ -233,14 +233,14 @@ pub enum SelectTargetError {
 }
 
 impl SelectTargetError {
-    /// The alert the failure calls for: unrecognized_name without a target
-    /// (RFC 6066 §3), no_application_protocol without a common protocol
-    /// (RFC 7301 §3.2).
+    /// The alert the failure calls for: missing_extension without a
+    /// `server_name` (RFC 9846 §9.2), unrecognized_name for a name of no
+    /// target (RFC 6066 §3), no_application_protocol without a common
+    /// protocol (RFC 7301 §3.2).
     pub fn alert(&self) -> AlertDescription {
         match self {
-            Self::NoServerName | Self::UnknownServerName { .. } => {
-                AlertDescription::UNRECOGNIZED_NAME
-            }
+            Self::NoServerName => AlertDescription::MISSING_EXTENSION,
+            Self::UnknownServerName { .. } => AlertDescription::UNRECOGNIZED_NAME,
             Self::NoCommonProtocol => AlertDescription::NO_APPLICATION_PROTOCOL,
         }
     }
@@ -361,10 +361,9 @@ mod tests {
             }
         );
         assert_eq!(error.alert(), AlertDescription::UNRECOGNIZED_NAME);
-        assert_eq!(
-            select(&targets(), &hello(None, &[b"h3"])).unwrap_err(),
-            SelectTargetError::NoServerName
-        );
+        let error = select(&targets(), &hello(None, &[b"h3"])).unwrap_err();
+        assert_eq!(error, SelectTargetError::NoServerName);
+        assert_eq!(error.alert(), AlertDescription::MISSING_EXTENSION);
         let mut targets = targets();
         targets.set_fallback("default", vec![]);
         assert_eq!(

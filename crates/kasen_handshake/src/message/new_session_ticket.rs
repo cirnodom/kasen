@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use snafu::{ResultExt, Snafu};
 
 /// The lengths an extension block of a NewSessionTicket may have.
-const BLOCK: core::ops::RangeInclusive<usize> = 0..=Width::U16.max() - 1;
+const BLOCK: core::ops::RangeInclusive<usize> = 0..=Width::U16.max();
 
 /// How long a ticket may be used, in seconds: at most 604800, seven days
 /// (RFC 9846 §4.7.1). Zero asks the client to discard the ticket at once.
@@ -129,7 +129,7 @@ impl<C: AsRef<[u8]>> NewSessionTicket<C> {
     /// [`InvalidNewSessionTicketError::Ticket`] for an empty ticket or one above
     /// 65535 bytes, and [`InvalidNewSessionTicketError::Extensions`] for an
     /// extension type that appears twice or
-    /// a block above 65534 bytes.
+    /// a block above 65535 bytes.
     pub fn new(
         ticket_lifetime: TicketLifetime,
         ticket_age_add: u32,
@@ -244,8 +244,8 @@ pub mod codec {
     //! Reading and writing NewSessionTicket messages.
 
     use super::{
-        BLOCK, NewSessionTicket, NewSessionTicketDisallowedExtension, NewSessionTicketExtension,
-        TicketLifetime, TicketLifetimeTooLongError, TicketNonce,
+        NewSessionTicket, NewSessionTicketDisallowedExtension, NewSessionTicketExtension,
+        TicketLifetime, TicketNonce,
     };
     use crate::{
         alert::AlertDescription,
@@ -257,8 +257,8 @@ pub mod codec {
         message::{HandshakeType, ReadHeaderError, read_body},
         source::read_u32,
         vector::{
-            ExcessBytesError, LengthOutOfRangeError, ReadBoundedVectorError, ReadVectorError,
-            read_bounded_vector, read_vector, write_header, write_length, write_vector,
+            ExcessBytesError, ReadBoundedVectorError, ReadVectorError, read_bounded_vector,
+            read_vector, write_header, write_length, write_vector,
         },
         width::Width,
     };
@@ -269,6 +269,10 @@ pub mod codec {
     use snafu::{ResultExt, Snafu};
 
     /// Reads a NewSessionTicket message, header included.
+    ///
+    /// A ticket_lifetime above seven days reads as [`TicketLifetime::MAX`]:
+    /// only the server is forbidden to send it, and the client uses no
+    /// ticket for longer than that (RFC 9846 §4.7.1).
     ///
     /// # Errors
     ///
@@ -287,14 +291,15 @@ pub mod codec {
         src: &mut S,
     ) -> Result<NewSessionTicket<S>, ReadNewSessionTicketError> {
         use read_new_session_ticket_error::*;
-        let ticket_lifetime = TicketLifetime::new(read_u32(src).context(LifetimeSnafu)?)?;
+        let seconds = read_u32(src).context(LifetimeSnafu)?;
+        // RFC 9846 §4.7.1: no use beyond seven days, whatever the field says.
+        let ticket_lifetime = TicketLifetime(seconds.min(TicketLifetime::MAX.0));
         let ticket_age_add = read_u32(src).context(AgeAddSnafu)?;
         let nonce = read_vector(src, Width::U8).context(NonceSnafu)?;
         let ticket_nonce = TicketNonce { nonce };
         let ticket =
             read_bounded_vector(src, Width::U16, 1..=Width::U16.max()).context(TicketSnafu)?;
         let block = read_extension_block(src).context(ExtensionsSnafu)?;
-        LengthOutOfRangeError::check(block.remaining(), BLOCK).context(ExtensionsLengthSnafu)?;
         let mut block = BlockReader::new(block);
         let mut extensions = Vec::new();
         while let Some((extension_type, mut data)) = block.next().context(ExtensionsSnafu)? {
@@ -348,12 +353,6 @@ pub mod codec {
             /// The shortfall.
             source: IncompleteError,
         },
-        /// ticket_lifetime is above seven days.
-        #[snafu(transparent)]
-        LifetimeTooLong {
-            /// The lifetime.
-            source: TicketLifetimeTooLongError,
-        },
         /// ticket_age_add could not be read.
         #[snafu(display("ticket_age_add read failed"))]
         AgeAdd {
@@ -378,12 +377,6 @@ pub mod codec {
             /// The failure.
             source: ReadExtensionBlockError,
         },
-        /// The extension block is 65535 bytes long.
-        #[snafu(display("NewSessionTicket extension block length out of range"))]
-        ExtensionsLength {
-            /// The broken range.
-            source: LengthOutOfRangeError,
-        },
         /// A recognized extension that this message may not carry.
         #[snafu(transparent)]
         ExtensionNotAllowed {
@@ -406,14 +399,12 @@ pub mod codec {
     }
 
     impl ReadNewSessionTicketError {
-        /// The alert the failure calls for: illegal_parameter for a lifetime
-        /// above seven days, a type that appears twice and a recognized
-        /// extension this message may not carry, decode_error for every
-        /// failure to decode.
+        /// The alert the failure calls for: illegal_parameter for a type that
+        /// appears twice and a recognized extension this message may not
+        /// carry, decode_error for every failure to decode.
         pub fn alert(&self) -> AlertDescription {
             match self {
                 Self::Header { source } => source.alert(),
-                Self::LifetimeTooLong { .. } => AlertDescription::ILLEGAL_PARAMETER,
                 Self::Extensions { source } => source.alert(),
                 Self::ExtensionNotAllowed { source } => source.alert(),
                 Self::Excess { .. }
@@ -421,7 +412,6 @@ pub mod codec {
                 | Self::AgeAdd { .. }
                 | Self::Nonce { .. }
                 | Self::Ticket { .. }
-                | Self::ExtensionsLength { .. }
                 | Self::EarlyDataExcess { .. }
                 | Self::EarlyData { .. } => AlertDescription::DECODE_ERROR,
             }
@@ -459,8 +449,8 @@ pub mod codec {
 #[cfg(test)]
 mod tests {
     use super::{
-        NewSessionTicketExtension, TicketLifetime,
-        codec::{ReadNewSessionTicketError, read_new_session_ticket},
+        NewSessionTicket, NewSessionTicketExtension, TicketLifetime,
+        codec::{ReadNewSessionTicketError, read_new_session_ticket, write_new_session_ticket},
     };
     use crate::{
         alert::AlertDescription,
@@ -481,6 +471,41 @@ mod tests {
         )
     }
 
+    /// The server may not send more than seven days, and the client uses no
+    /// ticket for longer whatever it sends; building one still refuses it.
+    #[test]
+    fn a_lifetime_above_seven_days_reads_as_seven_days() {
+        for seconds in [604_801, u32::MAX] {
+            let bytes = ticket(seconds, &[1], &[]);
+            let read = read_new_session_ticket(&mut bytes.as_slice()).unwrap();
+            assert_eq!(read.ticket_lifetime(), TicketLifetime::MAX);
+            assert_eq!(TicketLifetime::new(seconds).unwrap_err().seconds(), seconds);
+        }
+    }
+
+    #[test]
+    fn an_extension_block_may_be_65535_bytes() {
+        let block = extension(0x7777, &[0; 65_531]);
+        assert_eq!(block.len(), 65_535);
+        let bytes = ticket(1, &[1], &block);
+        let read = read_new_session_ticket(&mut bytes.as_slice()).unwrap();
+        assert!(matches!(
+            read.extensions(),
+            [NewSessionTicketExtension::Unknown(_)]
+        ));
+        let rebuilt = NewSessionTicket::new(
+            read.ticket_lifetime(),
+            read.ticket_age_add(),
+            read.ticket_nonce().clone(),
+            *read.ticket(),
+            read.extensions().to_vec(),
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        write_new_session_ticket(&mut output, &rebuilt);
+        assert_eq!(output, bytes);
+    }
+
     #[test]
     fn ticket_rules() {
         let bytes = ticket(604_800, &[1], &extension(42, &[0xff, 0xff, 0xff, 0xff]));
@@ -490,15 +515,9 @@ mod tests {
             read.extensions(),
             [NewSessionTicketExtension::EarlyData(MaxEarlyDataSize::QUIC)]
         ));
-        let error =
-            read_new_session_ticket(&mut ticket(604_801, &[1], &[]).as_slice()).unwrap_err();
-        let ReadNewSessionTicketError::LifetimeTooLong { source } = &error else {
-            panic!("{error:?}")
-        };
-        assert_eq!(source.seconds(), 604_801);
-        assert_eq!(error.alert(), AlertDescription::ILLEGAL_PARAMETER);
         let error = read_new_session_ticket(&mut ticket(1, &[], &[]).as_slice()).unwrap_err();
         assert!(matches!(error, ReadNewSessionTicketError::Ticket { .. }));
+        assert_eq!(error.alert(), AlertDescription::DECODE_ERROR);
         let error =
             read_new_session_ticket(&mut ticket(1, &[1], &extension(42, &[0xff])).as_slice())
                 .unwrap_err();
