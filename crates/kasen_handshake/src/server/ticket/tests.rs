@@ -12,11 +12,12 @@ use crate::{
     test_support::ready_now as now,
 };
 use alloc::sync::Arc;
+use alloc::{collections::BTreeSet, vec::Vec};
 use bytes::Bytes;
 use core::time::Duration;
 use nitori_crypto::{Digest, HashAlgorithm, Secret};
 use nitori_crypto_aws_lc::AwsLcBackend;
-use nitori_sync::MutexSynchronization;
+use nitori_sync::{MutexSynchronization, SharedState as _};
 use std::hash::RandomState;
 use time::UtcDateTime;
 
@@ -312,4 +313,143 @@ fn zero_lifetime_and_rollback_with_zero_window_do_not_fail_open_or_evict() {
     clk.set(start + Duration::from_secs(5));
     assert_eq!(raced.len(), 1);
     assert!(now(raced.open(&offered(&[&kept]))).is_some());
+}
+
+/// Every index holds exactly the entries of the table.
+#[track_caller]
+fn assert_indexed(table: &Table) {
+    table.entries.with(|entries| {
+        let by_sequence: Vec<_> = entries.by_sequence.iter().map(|(&s, &k)| (s, k)).collect();
+        let mut held: Vec<_> = entries.map.iter().map(|(&k, e)| (e.sequence, k)).collect();
+        held.sort_unstable();
+        assert_eq!(by_sequence, held);
+        let ends: BTreeSet<_> = entries
+            .map
+            .values()
+            .filter_map(|e| Some((e.lifetime_end()?, e.sequence)))
+            .collect();
+        assert_eq!(entries.by_expiry, ends);
+        let authentications: BTreeSet<_> = entries
+            .map
+            .values()
+            .map(|e| (e.state.resumable.authenticated_at, e.sequence))
+            .collect();
+        assert_eq!(entries.by_authentication, authentications);
+    });
+}
+
+/// Seals one ticket of a session that authenticated at `authenticated_at`.
+fn issue_for(table: &Table, authenticated_at: UtcDateTime) -> Bytes {
+    let mut issuing = table.issuing(&session(authenticated_at));
+    let slot = now(issuing.next()).unwrap();
+    let nonce = TicketNonce::new([0]).unwrap();
+    now(slot.seal(psk(0), &nonce, 0)).unwrap().ticket().clone()
+}
+
+fn opens(table: &Table, ticket: &Bytes) -> bool {
+    now(table.open(&offered(&[ticket]))).is_some()
+}
+
+#[test]
+fn a_full_table_sweeps_every_expired_entry_and_no_other() {
+    let clk = clock();
+    let table = table(&clk, true, 3);
+    let early = [issue(&table, 1), issue(&table, 2)];
+    clk.advance(Duration::from_secs(1800)).unwrap();
+    let late = issue(&table, 3);
+    assert_indexed(&table);
+    clk.advance(Duration::from_secs(1800)).unwrap();
+    let new = issue(&table, 4);
+    assert_eq!(table.len(), 2);
+    assert_indexed(&table);
+    assert!(early.iter().all(|ticket| !opens(&table, ticket)));
+    assert!(opens(&table, &late) && opens(&table, &new));
+}
+
+/// The sweep takes the window of the table that seals, whichever clone
+/// issued the entries.
+#[test]
+fn a_sweep_uses_the_window_of_the_sealing_table() {
+    let clk = clock();
+    let start = clk.now();
+    let unlimited = table(&clk, true, 2).with_max_resumption_lifetime(None);
+    let limited = unlimited
+        .clone()
+        .with_max_resumption_lifetime(Some(Duration::from_secs(1000)));
+    let old = issue_for(&unlimited, start - Duration::from_secs(900));
+    let young = issue_for(&unlimited, start);
+    clk.advance(Duration::from_secs(100)).unwrap();
+    // Without a window, the table stays full.
+    let slot = now(unlimited.issuing(&session(start)).next()).unwrap();
+    assert!(matches!(
+        now(slot.seal(psk(2), &TicketNonce::new([0]).unwrap(), 0)),
+        Err(SealTicketError::TableFull)
+    ));
+    let new = issue_for(&limited, start);
+    assert_indexed(&limited);
+    assert!(!opens(&unlimited, &old));
+    assert!(opens(&unlimited, &young) && opens(&unlimited, &new));
+}
+
+#[test]
+fn eviction_takes_entries_in_the_order_they_were_issued() {
+    let clk = clock();
+    let start = clk.now();
+    let table = table(&clk, true, 3).with_full_policy(TableFullPolicy::EvictOldest);
+    // Neither the time of issue nor of authentication is in that order.
+    let tickets: Vec<_> = [2, 0, 1, 3, 4]
+        .into_iter()
+        .map(|back| {
+            clk.set(start - Duration::from_secs(back));
+            issue_for(&table, start - Duration::from_secs(10 + back))
+        })
+        .collect();
+    clk.set(start);
+    assert_indexed(&table);
+    let open: Vec<_> = tickets.iter().map(|ticket| opens(&table, ticket)).collect();
+    assert_eq!(open, [false, false, true, true, true]);
+}
+
+#[test]
+fn entries_removed_by_admitting_or_opening_leave_no_index_behind() {
+    let clk = clock();
+    let table = table(&clk, true, 2).with_full_policy(TableFullPolicy::EvictOldest);
+    let spent = issue(&table, 1);
+    let kept = issue(&table, 2);
+    let (_, opened) = now(table.open(&offered(&[&spent]))).unwrap();
+    assert!(now(opened.admit_early_data(hello)));
+    assert_indexed(&table);
+    // The spent entry made room.
+    let next = issue(&table, 3);
+    assert!(opens(&table, &kept));
+    let last = issue(&table, 4);
+    assert!(!opens(&table, &kept));
+    assert_indexed(&table);
+
+    clk.advance(Duration::from_secs(3600)).unwrap();
+    assert!(!opens(&table, &next));
+    assert_eq!(table.len(), 1);
+    assert_indexed(&table);
+    let fresh = [issue(&table, 5), issue(&table, 6)];
+    assert!(!opens(&table, &last));
+    assert!(fresh.iter().all(|ticket| opens(&table, ticket)));
+    assert_eq!(table.len(), 2);
+    assert_indexed(&table);
+}
+
+/// A lifetime that ends past the range of `UtcDateTime` never passes.
+#[test]
+fn a_lifetime_past_the_range_of_time_does_not_expire() {
+    let clk = clock();
+    clk.set(UtcDateTime::MAX - Duration::from_secs(10));
+    let table = table(&clk, true, 1);
+    let ticket = issue(&table, 1);
+    clk.set(UtcDateTime::MAX);
+    let slot = now(table.issuing(&session(clk.now())).next()).unwrap();
+    assert!(matches!(
+        now(slot.seal(psk(2), &TicketNonce::new([0]).unwrap(), 0)),
+        Err(SealTicketError::TableFull)
+    ));
+    assert!(opens(&table, &ticket));
+    assert_indexed(&table);
 }

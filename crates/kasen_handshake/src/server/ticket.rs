@@ -32,6 +32,7 @@ use crate::{
     vector::LengthOutOfRangeError,
     width::Width,
 };
+use alloc::collections::{BTreeMap, BTreeSet};
 use bytes::Bytes;
 use core::{
     future::{Future, Ready, ready},
@@ -313,10 +314,22 @@ pub struct ZeroRttOnceTicketTable<T, R, K, Y: Synchronization, S> {
     settings: TableSettings,
 }
 
-/// The entries of a [`ZeroRttOnceTicketTable`], by ticket, with an insertion
-/// sequence counter for oldest-entry eviction.
+/// The entries of a [`ZeroRttOnceTicketTable`], by ticket, with the orders in
+/// which they are evicted and expire, so that neither reads the whole table.
+///
+/// Entries come and go only through `insert` and `remove`, which keep every
+/// index holding exactly the entries of `map`, but for `by_expiry`, which
+/// leaves out those without a [`Entry::lifetime_end`].
 struct TableEntries<T, S> {
     map: HashMap<[u8; TICKET_LEN], Entry<T>, S>,
+    /// The ticket of each entry by insertion sequence, oldest first.
+    by_sequence: BTreeMap<u64, [u8; TICKET_LEN]>,
+    /// The end of the ticket_lifetime of each entry, with its sequence.
+    by_expiry: BTreeSet<(UtcDateTime, u64)>,
+    /// When the session of each entry authenticated, with its sequence. The
+    /// end of the resumption window depends on the settings of the table that
+    /// asks, but follows this order under any of them.
+    by_authentication: BTreeSet<(UtcDateTime, u64)>,
     next_sequence: u64,
 }
 
@@ -324,7 +337,76 @@ impl<T, S: BuildHasher + Default> Default for TableEntries<T, S> {
     fn default() -> Self {
         Self {
             map: HashMap::default(),
+            by_sequence: BTreeMap::new(),
+            by_expiry: BTreeSet::new(),
+            by_authentication: BTreeSet::new(),
             next_sequence: 0,
+        }
+    }
+}
+
+impl<T, S: BuildHasher> TableEntries<T, S> {
+    fn insert(&mut self, key: [u8; TICKET_LEN], psk: StoredPsk, state: TicketState<T>) {
+        self.remove(&key);
+        let entry = Entry {
+            sequence: self.next_sequence,
+            psk,
+            state,
+        };
+        self.next_sequence += 1;
+        self.by_sequence.insert(entry.sequence, key);
+        if let Some(end) = entry.lifetime_end() {
+            self.by_expiry.insert((end, entry.sequence));
+        }
+        self.by_authentication
+            .insert((entry.state.resumable.authenticated_at, entry.sequence));
+        self.map.insert(key, entry);
+    }
+
+    fn remove(&mut self, key: &[u8; TICKET_LEN]) -> Option<Entry<T>> {
+        let entry = self.map.remove(key)?;
+        self.by_sequence.remove(&entry.sequence);
+        if let Some(end) = entry.lifetime_end() {
+            self.by_expiry.remove(&(end, entry.sequence));
+        }
+        self.by_authentication
+            .remove(&(entry.state.resumable.authenticated_at, entry.sequence));
+        Some(entry)
+    }
+
+    fn remove_sequence(&mut self, sequence: u64) {
+        // invariant: every sequence in an index is in `by_sequence`.
+        let key = self.by_sequence[&sequence];
+        self.remove(&key);
+    }
+
+    /// Removes the oldest inserted entry; `false` when there is none.
+    fn evict_oldest(&mut self) -> bool {
+        let Some((_, &key)) = self.by_sequence.first_key_value() else {
+            return false;
+        };
+        self.remove(&key);
+        true
+    }
+
+    /// Removes exactly the entries that are [`Entry::expired`].
+    fn sweep(&mut self, now: UtcDateTime, max_resumption_lifetime: Option<Duration>) {
+        // A stored lifetime is not zero, so it has passed once `now` reaches
+        // its end, and not while the clock reads earlier than the issue.
+        while let Some(&(end, sequence)) = self.by_expiry.first()
+            && end <= now
+        {
+            self.remove_sequence(sequence);
+        }
+        let Some(limit) = max_resumption_lifetime else {
+            return;
+        };
+        // The earlier a session authenticated, the older it is, so the
+        // entries past the window come first.
+        while let Some(&(authenticated_at, sequence)) = self.by_authentication.first()
+            && has_passed(authenticated_at, limit, now)
+        {
+            self.remove_sequence(sequence);
         }
     }
 }
@@ -364,15 +446,27 @@ impl StoredPsk {
     }
 }
 
+/// Whether `span` has passed since `since` at `now`. A clock that reads
+/// earlier than `since` counts as no time, so a zero span has still passed.
+fn has_passed(since: UtcDateTime, span: Duration, now: UtcDateTime) -> bool {
+    elapsed(since, now).unwrap_or_default() >= span
+}
+
 impl<T> Entry<T> {
+    /// When the ticket_lifetime ends, or `None` when that is past the range
+    /// of [`UtcDateTime`], which no clock reaches.
+    fn lifetime_end(&self) -> Option<UtcDateTime> {
+        let seconds = i64::from(self.state.lifetime.seconds());
+        self.state
+            .issued_at
+            .checked_add(time::Duration::seconds(seconds))
+    }
+
     fn expired(&self, now: UtcDateTime, max_resumption_lifetime: Option<Duration>) -> bool {
         let lifetime = Duration::from_secs(u64::from(self.state.lifetime.seconds()));
-        if elapsed(self.state.issued_at, now).unwrap_or_default() >= lifetime {
-            return true;
-        }
-        max_resumption_lifetime.is_some_and(|limit| {
-            elapsed(self.state.resumable.authenticated_at, now).unwrap_or_default() >= limit
-        })
+        has_passed(self.state.issued_at, lifetime, now)
+            || max_resumption_lifetime
+                .is_some_and(|limit| has_passed(self.state.resumable.authenticated_at, limit, now))
     }
 }
 
@@ -492,7 +586,7 @@ where
                     let key = <[u8; TICKET_LEN]>::try_from(identity.identity().as_ref()).ok()?;
                     let entry = entries.map.get(&key)?;
                     if entry.expired(now, max_resumption_lifetime) {
-                        entries.map.remove(&key);
+                        entries.remove(&key);
                         return None;
                     }
                     // invariant: `PreSharedKey` holds at most 65535 bytes of
@@ -615,9 +709,7 @@ impl<T, R: Random, K: Clock, Y: Synchronization, S: BuildHasher> TableSlot<T, R,
         };
         self.table.entries.with(|entries| {
             if entries.map.len() >= settings.capacity {
-                entries
-                    .map
-                    .retain(|_, entry| !entry.expired(now, settings.max_resumption_lifetime));
+                entries.sweep(now, settings.max_resumption_lifetime);
             }
             if entries.map.len() >= settings.capacity {
                 match settings.full_policy {
@@ -627,29 +719,14 @@ impl<T, R: Random, K: Clock, Y: Synchronization, S: BuildHasher> TableSlot<T, R,
                             return seal_ticket_error::TableFullSnafu.fail();
                         }
                         while entries.map.len() >= settings.capacity {
-                            let Some(oldest_key) = entries
-                                .map
-                                .iter()
-                                .min_by_key(|(_, entry)| entry.sequence)
-                                .map(|(existing, _)| *existing)
-                            else {
+                            if !entries.evict_oldest() {
                                 return seal_ticket_error::TableFullSnafu.fail();
-                            };
-                            entries.map.remove(&oldest_key);
+                            }
                         }
                     }
                 }
             }
-            let sequence = entries.next_sequence;
-            entries.next_sequence += 1;
-            entries.map.insert(
-                key,
-                Entry {
-                    sequence,
-                    psk: psk.into(),
-                    state,
-                },
-            );
+            entries.insert(key, psk.into(), state);
             Ok(())
         })?;
         // invariant: the key is 16 bytes, within 1..=65535.
@@ -697,7 +774,7 @@ impl<T, Y: Synchronization, S: BuildHasher> Opened<T> for TableOpened<T, Y, S> {
     fn admit_early_data(self, _hello: impl FnOnce() -> ClientHelloKey) -> Ready<bool> {
         let spent = self
             .entries
-            .with(|entries| entries.map.remove(&self.key).is_some());
+            .with(|entries| entries.remove(&self.key).is_some());
         ready(spent && self.state.early_data)
     }
 }
