@@ -16,6 +16,7 @@
 //! the key exchange and the Handshake Secret come from that value.
 
 use crate::{
+    alert::AlertDescription,
     cipher_suite::SupportedSuite,
     crypto::TlsCrypto,
     extension::{key_share::KeyShareEntry, pre_shared_key::PskIndex},
@@ -62,7 +63,8 @@ pub enum SelectionOutcome<C: TlsCrypto, T, S = ()> {
 impl<C: TlsCrypto + Clone, T, S> Selection<C, T, S> {
     /// Chooses the suite and group for `hello` with `choice`, and checks
     /// that the client offers them (RFC 9846 §4.2.1) and the application
-    /// protocol of `selected` (RFC 7301 §3.2).
+    /// protocol of `selected` (RFC 7301 §3.2), which has one whenever the
+    /// client offers any (RFC 9001 §8.1).
     ///
     /// # Errors
     ///
@@ -73,8 +75,10 @@ impl<C: TlsCrypto + Clone, T, S> Selection<C, T, S> {
         selected: SelectedTarget<T>,
         choice: &N,
     ) -> Result<SelectionOutcome<C, T, S>, SelectionError> {
+        use selection_error::*;
+        NoApplicationProtocolError::check(&selected, &hello)?;
         if !selected.protocol_offered(hello.client_hello()) {
-            return Err(ProtocolNotOfferedError.into());
+            return ProtocolNotOfferedSnafu.fail();
         }
         let offer = hello.offer();
         let chosen = choice
@@ -349,6 +353,7 @@ impl<C: TlsCrypto + Clone, T, S> RetryRequest<C, T, S> {
         hello_retry_request: &[u8],
         second: CheckedClientHello<S>,
     ) -> Result<Selection<C, T, S>, RetryError> {
+        use retry_error::*;
         let offer = second.offer();
         if !offer.cipher_suites().contains(&self.suite.suite()) {
             return SuiteWithdrawnSnafu.fail();
@@ -360,8 +365,9 @@ impl<C: TlsCrypto + Clone, T, S> RetryRequest<C, T, S> {
             return KeyShareSnafu.fail();
         }
         drop(offer);
+        NoApplicationProtocolError::check(&self.selected, &second)?;
         if !self.selected.protocol_offered(second.client_hello()) {
-            return Err(ProtocolNotOfferedError.into());
+            return ProtocolWithdrawnSnafu.fail();
         }
         Ok(Selection {
             hello: second,
@@ -374,13 +380,36 @@ impl<C: TlsCrypto + Clone, T, S> RetryRequest<C, T, S> {
     }
 }
 
-/// The selected application protocol is not one the client offers.
+/// The client offers application protocols and the server selected none,
+/// which QUIC does not allow (RFC 9001 §8.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
-#[snafu(display("application protocol outside the client's offer"))]
-pub struct ProtocolNotOfferedError;
+#[snafu(display("no application protocol selected"))]
+pub struct NoApplicationProtocolError;
+
+impl NoApplicationProtocolError {
+    fn check<T, S>(
+        selected: &SelectedTarget<T>,
+        hello: &CheckedClientHello<S>,
+    ) -> Result<(), Self> {
+        let offered = hello
+            .client_hello()
+            .application_layer_protocol_negotiation()
+            .is_some();
+        if offered && selected.application_protocol.is_none() {
+            return Err(Self);
+        }
+        Ok(())
+    }
+
+    /// The alert the failure calls for.
+    pub const fn alert(self) -> AlertDescription {
+        AlertDescription::NO_APPLICATION_PROTOCOL
+    }
+}
 
 /// Failures of [`Selection::check`].
-#[derive(Debug, Snafu)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
+#[snafu(module(selection_error))]
 pub enum SelectionError {
     /// The ClientHello and the server have no suite or no group in common.
     #[snafu(display("no common parameters"))]
@@ -394,17 +423,38 @@ pub enum SelectionError {
     /// The parameter choice picked a group the client did not offer.
     #[snafu(display("chosen group outside the client's offer"))]
     GroupNotOffered,
-    /// The target selection picked an application protocol the client did
-    /// not offer.
+    /// The target selection picked no application protocol, and the client
+    /// offers some.
     #[snafu(transparent)]
-    ProtocolNotOffered {
+    NoApplicationProtocol {
         /// The failure.
-        source: ProtocolNotOfferedError,
+        source: NoApplicationProtocolError,
     },
+    /// The target selection picked an application protocol the client did
+    /// not offer (RFC 7301 §3.2).
+    #[snafu(display("application protocol outside the client's offer"))]
+    ProtocolNotOffered,
 }
 
-/// Failures of [`RetryRequest::check_retried`].
-#[derive(Debug, Snafu)]
+impl SelectionError {
+    /// The alert the failure calls for: internal_error when the server's own
+    /// choice is outside the client's offer, and that of the source
+    /// otherwise.
+    pub fn alert(&self) -> AlertDescription {
+        match self {
+            Self::NoCommonParameters { source } => source.alert(),
+            Self::NoApplicationProtocol { source } => source.alert(),
+            Self::SuiteNotOffered | Self::GroupNotOffered | Self::ProtocolNotOffered => {
+                AlertDescription::INTERNAL_ERROR
+            }
+        }
+    }
+}
+
+/// Failures of [`RetryRequest::check_retried`]: the second ClientHello
+/// changes what a HelloRetryRequest does not ask it to (RFC 9846 §4.2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
+#[snafu(module(retry_error))]
 pub enum RetryError {
     /// The suite of the HelloRetryRequest is no longer offered.
     #[snafu(display("second ClientHello withdrew the chosen suite"))]
@@ -415,10 +465,27 @@ pub enum RetryError {
     /// Not exactly one key share, of the requested group.
     #[snafu(display("second ClientHello does not share the requested group"))]
     KeyShare,
-    /// The application protocol is no longer offered.
+    /// The first ClientHello offers no application protocols, and the second
+    /// one does.
     #[snafu(transparent)]
-    ProtocolNotOffered {
+    NoApplicationProtocol {
         /// The failure.
-        source: ProtocolNotOfferedError,
+        source: NoApplicationProtocolError,
     },
+    /// The selected application protocol is no longer offered.
+    #[snafu(display("second ClientHello withdrew the selected application protocol"))]
+    ProtocolWithdrawn,
+}
+
+impl RetryError {
+    /// The alert the failure calls for.
+    pub const fn alert(self) -> AlertDescription {
+        match self {
+            Self::NoApplicationProtocol { source } => source.alert(),
+            Self::SuiteWithdrawn
+            | Self::GroupWithdrawn
+            | Self::KeyShare
+            | Self::ProtocolWithdrawn => AlertDescription::ILLEGAL_PARAMETER,
+        }
+    }
 }

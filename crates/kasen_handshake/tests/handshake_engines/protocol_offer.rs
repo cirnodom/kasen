@@ -37,13 +37,15 @@ fn a_preselected_protocol_the_client_did_not_offer_fails_with_internal_error() {
     let end = run.server_end;
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-        Some(ServerAlertError::ProtocolNotOffered)
+        Some(ServerAlertError::Selection {
+            source: SelectionError::ProtocolNotOffered
+        })
     ));
     assert_eq!(alert_of(end), AlertDescription::INTERNAL_ERROR);
 }
 
 #[test]
-fn a_second_client_hello_that_withdraws_the_protocol_fails_with_internal_error() {
+fn a_second_client_hello_that_withdraws_the_protocol_fails_with_illegal_parameter() {
     let mut endpoints = Endpoints::new();
     endpoints.offering = offering(&[NamedGroup::SECP256R1]);
     endpoints.group_preference = GroupPreference::TableOrder;
@@ -71,7 +73,9 @@ fn a_second_client_hello_that_withdraws_the_protocol_fails_with_internal_error()
     let end = connection.server_end;
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-        Some(ServerAlertError::ProtocolNotOffered)
+        Some(ServerAlertError::Retry {
+            source: RetryError::ProtocolWithdrawn
+        })
     ));
-    assert_eq!(alert_of(end), AlertDescription::INTERNAL_ERROR);
+    assert_eq!(alert_of(end), AlertDescription::ILLEGAL_PARAMETER);
 }

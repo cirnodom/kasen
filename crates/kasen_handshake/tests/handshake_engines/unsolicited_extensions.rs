@@ -130,11 +130,10 @@ fn server_hello_with_unsolicited_unknown_extension_fails_with_unsupported_extens
         }
     });
     let end = connection.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited { extension }) if *extension == ExtensionType::new(0x7777)
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::new(0x7777)),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
@@ -195,11 +194,10 @@ fn server_hello_with_pre_shared_key_after_retry_hash_switch_fails_with_unsupport
         },
     );
     let end = run.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited { extension }) if *extension == ExtensionType::PRE_SHARED_KEY
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::PRE_SHARED_KEY),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
@@ -224,11 +222,10 @@ fn hello_retry_request_with_unsolicited_unknown_extension_fails_with_unsupported
         }
     });
     let end = connection.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited { extension }) if *extension == ExtensionType::new(0x7777)
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::new(0x7777)),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
@@ -452,11 +449,10 @@ fn encrypted_extensions_with_unsolicited_unknown_extension_fails_with_unsupporte
         }
     });
     let end = connection.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited { extension }) if *extension == ExtensionType::new(0x7777)
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::new(0x7777)),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
@@ -507,12 +503,10 @@ fn encrypted_extensions_with_unsolicited_alpn_fails_with_unsupported_extension()
         },
     );
     let end = run.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited { extension })
-                if *extension == ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
@@ -533,11 +527,10 @@ fn server_certificate_with_unsolicited_unknown_extension_fails_with_unsupported_
         }
     });
     let end = connection.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited { extension }) if *extension == ExtensionType::new(0x7777)
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::new(0x7777)),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
@@ -562,12 +555,10 @@ fn server_certificate_with_unsolicited_sct_fails_with_unsupported_extension() {
         }
     });
     let end = connection.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited { extension })
-                if *extension == ExtensionType::SIGNED_CERTIFICATE_TIMESTAMP
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::SIGNED_CERTIFICATE_TIMESTAMP),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
@@ -602,11 +593,10 @@ fn server_intermediate_certificate_with_unsolicited_extension_fails_with_unsuppo
         }
     });
     let end = connection.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited { extension }) if *extension == ExtensionType::new(0x7777)
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::new(0x7777)),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);

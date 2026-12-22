@@ -198,8 +198,10 @@ fn early_data_accepted_with_changed_suite_fails_with_illegal_parameter() {
     assert!(
         matches!(
             end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::EarlyDataCipherSuite {
-                suite: CipherSuite::TLS_CHACHA20_POLY1305_SHA256
+            Some(ClientAlertError::EncryptedExtensions {
+                source: CheckEncryptedExtensionsError::EarlyDataCipherSuite {
+                    suite: CipherSuite::TLS_CHACHA20_POLY1305_SHA256
+                }
             })
         ),
         "{end:?}"
@@ -224,7 +226,9 @@ fn early_data_accepted_with_changed_alpn_fails_with_illegal_parameter() {
     assert!(
         matches!(
             end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::EarlyDataApplicationProtocol)
+            Some(ClientAlertError::EncryptedExtensions {
+                source: CheckEncryptedExtensionsError::EarlyDataApplicationProtocol
+            })
         ),
         "{end:?}"
     );

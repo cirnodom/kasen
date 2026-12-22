@@ -8,12 +8,17 @@ mod common;
 
 use bytes::Bytes;
 use common::{now, pki::leaf_key};
+use core::time::Duration;
 use kasen_handshake::{
+    alert::AlertDescription,
     cipher_suite::{CipherSuite, SupportedSuite},
     client::{
         ServerTarget,
         checks::{
-            certificate::{AwaitingServerCertificateVerify, ServerSignatureError},
+            certificate::{
+                AwaitingServerCertificate, AwaitingServerCertificateVerify, ServerSignatureError,
+                VerifyServerCertificateError,
+            },
             client_hello::{ClientHelloInput, ClientHelloToSend, client_hello},
             encrypted_extensions::{
                 CheckEncryptedExtensionsError as EeError, ServerAuthentication,
@@ -162,6 +167,16 @@ const EARLY_DATA: (u16, &[u8]) = (42, &[]);
 /// A first ClientHello offering three suites, an X25519 share and `offered`,
 /// with a 0-RTT ticket of AES-128 and `h3` when `ticket`.
 fn sent(ticket: bool, offered: &'static [u8], early_data: bool) -> ClientHelloToSend<AwsLcBackend> {
+    sent_after(Duration::ZERO, ticket, offered, early_data)
+}
+
+/// [`sent`], `age` after the ticket was received.
+fn sent_after(
+    age: Duration,
+    ticket: bool,
+    offered: &'static [u8],
+    early_data: bool,
+) -> ClientHelloToSend<AwsLcBackend> {
     let backend = AwsLcBackend;
     let group = |group| backend.named_group(group).unwrap();
     let suites = [
@@ -202,7 +217,7 @@ fn sent(ticket: bool, offered: &'static [u8], early_data: bool) -> ClientHelloTo
             ticket,
             early_data,
         },
-        &ManualClock::<MutexSynchronization>::new(now()),
+        &ManualClock::<MutexSynchronization>::new(now() + age),
     )
     .unwrap()
 }
@@ -214,6 +229,24 @@ fn early_data_needs_the_protocol_of_the_ticket_and_the_caller() {
     assert!(sent(true, b"h3", true).early_data.is_some());
     assert!(sent(true, b"hq", true).early_data.is_none());
     assert!(sent(true, b"h3", false).early_data.is_none());
+}
+
+/// RFC 9846 §4.3.11.1: a ticket past its ticket_lifetime, 600 seconds here,
+/// is not offered, whatever store it comes from.
+#[test]
+fn an_expired_ticket_is_not_offered() {
+    for (age, offered) in [(599, true), (600, false)] {
+        let hello = sent_after(Duration::from_secs(age), true, b"h3", true);
+        assert_eq!(hello.sent.ticket().is_some(), offered);
+        assert_eq!(hello.early_data.is_some(), offered);
+        assert_eq!(
+            hello
+                .sent
+                .offered()
+                .has_extension(ExtensionType::PRE_SHARED_KEY),
+            offered
+        );
+    }
 }
 
 fn reply_error(ticket: bool, reply: HandshakeMessage) -> CheckReplyError {
@@ -367,9 +400,8 @@ impl CertificateVerifier for AcceptLeaf {
     }
 }
 
-/// The certificate branch of a hello offering Ed25519, after its
-/// Certificate.
-fn certificate_verified() -> AwaitingServerCertificateVerify<AwsLcBackend> {
+/// The certificate branch of a hello offering Ed25519.
+fn awaiting_certificate() -> AwaitingServerCertificate<AwsLcBackend> {
     let first = sent(false, b"h3", false).sent;
     let Ok(ServerReply::ServerHello(AcceptedServerHello { checked, .. })) =
         first.check_reply(&hello(AES_128, false))
@@ -384,9 +416,25 @@ fn certificate_verified() -> AwaitingServerCertificateVerify<AwsLcBackend> {
     let ServerAuthentication::Certificate(awaiting) = parts.authentication else {
         panic!("no PSK was offered");
     };
+    awaiting
+}
+
+/// RFC 9846 §4.5.1.3: an empty Certificate does not reach the verifier.
+#[test]
+fn an_empty_server_certificate_is_a_decode_error() {
+    let certificate = message(11, &[0, 0, 0, 0]);
+    let error = common::ready(awaiting_certificate().certificate(&AcceptLeaf, &certificate))
+        .err()
+        .unwrap();
+    assert!(matches!(error, VerifyServerCertificateError::NoCertificate));
+    assert_eq!(error.alert(), AlertDescription::DECODE_ERROR);
+}
+
+/// [`awaiting_certificate`], after the Certificate.
+fn certificate_verified() -> AwaitingServerCertificateVerify<AwsLcBackend> {
     // An empty context, and one entry of one byte without extensions.
     let certificate = message(11, &[0, 0, 0, 6, 0, 0, 1, 0, 0, 0]);
-    common::ready(awaiting.certificate(&AcceptLeaf, &certificate)).unwrap()
+    common::ready(awaiting_certificate().certificate(&AcceptLeaf, &certificate)).unwrap()
 }
 
 /// RFC 9846 §4.5.2: the scheme of a CertificateVerify is one the hello

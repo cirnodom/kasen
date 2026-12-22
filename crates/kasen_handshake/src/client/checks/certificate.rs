@@ -73,6 +73,9 @@ pub enum VerifyServerCertificateError<V> {
     /// authentication (RFC 9846 §4.5.1).
     #[snafu(display("server Certificate has a certificate_request_context"))]
     CertificateRequestContext,
+    /// The certificate_list is empty (RFC 9846 §4.5.1.3).
+    #[snafu(display("server Certificate is empty"))]
+    NoCertificate,
     /// An entry carries an extension the ClientHello did not offer
     /// (RFC 9846 §4.5.1).
     #[snafu(display("Certificate entry extension"))]
@@ -94,6 +97,7 @@ impl<V: CallsForAlert> VerifyServerCertificateError<V> {
         match self {
             Self::Read { source } => source.alert(),
             Self::CertificateRequestContext => AlertDescription::ILLEGAL_PARAMETER,
+            Self::NoCertificate => AlertDescription::DECODE_ERROR,
             Self::Unsolicited { source } => source.alert(),
             Self::Verify { source } => source.alert(),
         }
@@ -218,9 +222,9 @@ impl<C: TlsCrypto + Clone> AwaitingServerCertificate<C> {
     }
 
     /// Checks the server's Certificate, when it sent no CertificateRequest,
-    /// and adds it to the transcript: an empty certificate_request_context,
-    /// only offered extensions on the entries, and a chain `verifier` accepts
-    /// for the target of the ClientHello.
+    /// and adds it to the transcript: an empty certificate_request_context, at
+    /// least one certificate, only offered extensions on the entries, and a
+    /// chain `verifier` accepts for the target of the ClientHello.
     ///
     /// # Errors
     ///
@@ -278,6 +282,9 @@ fn verify_certificate<C: TlsCrypto + Clone, V: CertificateVerifier>(
             .context(ReadSnafu)?;
         if !certificate.certificate_request_context().is_empty() {
             return CertificateRequestContextSnafu.fail();
+        }
+        if certificate.certificates().entries().is_empty() {
+            return NoCertificateSnafu.fail();
         }
         for entry in certificate.certificates().entries() {
             check_extensions(

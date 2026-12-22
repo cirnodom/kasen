@@ -66,7 +66,9 @@ fn a_changed_signature_fails_with_decrypt_error() {
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
         Some(ClientAlertError::CertificateVerify {
-            source: CertificateVerifyError::Signature { .. }
+            source: ServerSignatureError::CertificateVerify {
+                source: CertificateVerifyError::Signature { .. }
+            }
         })
     ));
     assert_eq!(alert_of(end), AlertDescription::DECRYPT_ERROR);
@@ -93,7 +95,9 @@ fn a_scheme_that_does_not_fit_the_key_fails_with_illegal_parameter() {
     let end = connection.client_end;
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-        Some(ClientAlertError::SchemeKey { .. })
+        Some(ClientAlertError::CertificateVerify {
+            source: ServerSignatureError::SchemeKey { .. }
+        })
     ));
     assert_eq!(alert_of(end), AlertDescription::ILLEGAL_PARAMETER);
 }
@@ -139,7 +143,9 @@ fn a_changed_binder_fails_with_decrypt_error() {
     let end = second.server_end;
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-        Some(ServerAlertError::Binder { .. })
+        Some(ServerAlertError::Resumption {
+            source: ResumptionError::Binder { .. }
+        })
     ));
     assert_eq!(alert_of(end), AlertDescription::DECRYPT_ERROR);
 }
@@ -229,7 +235,9 @@ fn a_client_hello_without_tls_1_3_fails_with_protocol_version() {
     let end = connection.server_end;
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-        Some(ServerAlertError::UnsupportedVersion)
+        Some(ServerAlertError::ClientHelloRequirement {
+            source: ClientHelloRequirementError::UnsupportedVersion
+        })
     ));
     assert_eq!(alert_of(end), AlertDescription::PROTOCOL_VERSION);
 }
@@ -252,8 +260,8 @@ fn a_client_hello_without_transport_parameters_fails_with_missing_extension() {
     let end = connection.server_end;
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-        Some(ServerAlertError::MissingExtension {
-            extension: RequiredExtension::QuicTransportParameters
+        Some(ServerAlertError::ClientHelloRequirement {
+            source: ClientHelloRequirementError::MissingQuicTransportParameters
         })
     ));
     assert_eq!(alert_of(end), AlertDescription::MISSING_EXTENSION);

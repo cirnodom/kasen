@@ -14,13 +14,15 @@
 use crate::{
     cipher_suite::{CipherSuite, SupportedSuite},
     client::ServerTarget,
+    code_point::CodePointList,
+    vector::LengthOutOfRangeError,
 };
 use alloc::{vec, vec::Vec};
 use core::{fmt, hash::BuildHasher};
 use hashbrown::HashMap;
 use nitori_crypto::{Hash, KeyExchange, NamedGroup, SignatureScheme, SignatureVerify, Supported};
 use nitori_sync::{SharedState as _, Synchronization};
-use snafu::{Snafu, ensure};
+use snafu::{ResultExt, Snafu, ensure};
 
 /// What a certificate verifier accepts, which the ClientHello states.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -73,8 +75,8 @@ impl<C> Offer<C> {
     /// # Errors
     ///
     /// [`InvalidOfferError`] when a list a ClientHello cannot send empty is
-    /// empty, or a key share is not of a listed group or not the only one
-    /// of its group.
+    /// empty, a list is too long for the ClientHello, or a key share is not of
+    /// a listed group or not the only one of its group.
     pub fn new(
         suites: Vec<SupportedSuite<C>>,
         groups: Vec<Supported<C, NamedGroup>>,
@@ -86,6 +88,10 @@ impl<C> Offer<C> {
         ensure!(!suites.is_empty(), NoSuiteSnafu);
         ensure!(!groups.is_empty(), NoGroupSnafu);
         ensure!(!signature_schemes.is_empty(), NoSignatureSchemeSnafu);
+        CodePointList::<CipherSuite>::check_count(suites.len()).context(TooManySuitesSnafu)?;
+        CodePointList::<NamedGroup>::check_count(groups.len()).context(TooManyGroupsSnafu)?;
+        CodePointList::<SignatureScheme>::check_count(signature_schemes.len())
+            .context(TooManySignatureSchemesSnafu)?;
         for (index, share) in key_share_groups.iter().enumerate() {
             let group = share.algorithm();
             ensure!(groups.contains(share), KeyShareNotListedSnafu { group });
@@ -160,6 +166,24 @@ pub enum InvalidOfferError {
     /// (RFC 9846 §4.3.3).
     #[snafu(display("offer has no signature scheme"))]
     NoSignatureScheme,
+    /// The cipher suites do not fit `cipher_suites`.
+    #[snafu(display("offer has too many cipher suites"))]
+    TooManySuites {
+        /// The length of the list in bytes.
+        source: LengthOutOfRangeError,
+    },
+    /// The groups do not fit `supported_groups`.
+    #[snafu(display("offer has too many key exchange groups"))]
+    TooManyGroups {
+        /// The length of the list in bytes.
+        source: LengthOutOfRangeError,
+    },
+    /// The signature schemes do not fit `signature_algorithms`.
+    #[snafu(display("offer has too many signature schemes"))]
+    TooManySignatureSchemes {
+        /// The length of the list in bytes.
+        source: LengthOutOfRangeError,
+    },
     /// A key share is of a group the offer does not list
     /// (RFC 9846 §4.3.8).
     #[snafu(display("key share of {group:?}, which is not offered"))]
@@ -553,6 +577,18 @@ mod tests {
             InvalidOfferError::NoSignatureScheme
         );
         assert!(Offer::new(vec![suite], vec![x25519, p256], vec![], vec![scheme], true).is_ok());
+        let error = Offer::new(
+            vec![suite],
+            vec![x25519],
+            vec![],
+            vec![scheme; 32_767],
+            false,
+        )
+        .unwrap_err();
+        let InvalidOfferError::TooManySignatureSchemes { source } = error else {
+            panic!("{error:?}");
+        };
+        assert_eq!((source.length(), source.max()), (65_534, 65_532));
     }
 
     #[test]

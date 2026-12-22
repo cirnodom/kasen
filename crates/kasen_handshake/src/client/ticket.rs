@@ -73,14 +73,26 @@ impl StoredTicket {
         (age.as_millis() as u32).wrapping_add(self.ticket_age_add)
     }
 
+    /// Whether the ticket is past its lifetime at `now` and may not be
+    /// offered (RFC 9846 §4.3.11.1). [`TicketLifetime`] is 7 days at most,
+    /// the longest a client may keep a ticket (§4.7.1).
+    ///
+    /// A `now` before the ticket was received counts as an age of zero.
+    pub fn expired(&self, now: UtcDateTime) -> bool {
+        self.older_than(now, Duration::from_secs(self.lifetime.seconds().into()))
+    }
+
+    fn older_than(&self, now: UtcDateTime, limit: Duration) -> bool {
+        elapsed(self.received_at, now).unwrap_or_default() >= limit
+    }
+
     fn usable_at(
         &self,
         now: UtcDateTime,
         max_age: Duration,
         max_resumption_lifetime: Option<Duration>,
     ) -> bool {
-        let lifetime = Duration::from_secs(u64::from(self.lifetime.seconds())).min(max_age);
-        if elapsed(self.received_at, now).unwrap_or_default() >= lifetime {
+        if self.expired(now) || self.older_than(now, max_age) {
             return false;
         }
         max_resumption_lifetime

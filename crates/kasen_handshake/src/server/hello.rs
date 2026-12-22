@@ -6,6 +6,7 @@
 //! message; it reads and writes nothing.
 
 use crate::{
+    alert::AlertDescription,
     engine::LegacySessionIdError,
     extension::{pre_shared_key::OfferedPsks, psk_key_exchange_modes::PskKeyExchangeMode},
     message::{
@@ -22,8 +23,8 @@ use snafu::Snafu;
 /// A ClientHello a server may continue with: its legacy_session_id is empty
 /// (RFC 9001 §8.4), it offers TLS 1.3 (RFC 9846 §4.3.1), and it has
 /// `supported_groups`, `key_share`, `quic_transport_parameters` and, with
-/// `pre_shared_key`, `psk_key_exchange_modes` (RFC 9846 §9.2, §4.3.9,
-/// RFC 9001 §8.2).
+/// `pre_shared_key`, `psk_key_exchange_modes`, or, without it,
+/// `signature_algorithms` (RFC 9846 §9.2, §4.3.9, RFC 9001 §8.2).
 ///
 /// `S` is the state of the layers that opened it.
 #[derive(Clone, Debug)]
@@ -47,16 +48,31 @@ impl<S> CheckedClientHello<S> {
                 if versions.as_slice().contains(&ProtocolVersion::TLS_1_3))
         });
         if !tls13 {
-            return UnsupportedVersionSnafu.fail();
+            return Err(ClientHelloRequirementError::UnsupportedVersion.into());
         }
-        if hello.supported_groups().is_none() {
-            return MissingSupportedGroupsSnafu.fail();
-        }
-        if hello.key_share().is_none() {
-            return MissingKeyShareSnafu.fail();
-        }
-        if hello.pre_shared_key().is_some() && psk_modes(hello).is_none() {
-            return MissingPskKeyExchangeModesSnafu.fail();
+        let psk_dhe = match (hello.pre_shared_key(), psk_modes(hello)) {
+            (Some(_), None) => {
+                return Err(ClientHelloRequirementError::MissingPskKeyExchangeModes.into());
+            }
+            (Some(_), Some(modes)) => modes.contains(&PskKeyExchangeMode::PSK_DHE_KE),
+            (None, _) => {
+                if hello.signature_algorithms().is_none() {
+                    return Err(
+                        ClientHelloRequirementError::from(MissingSignatureAlgorithmsError).into(),
+                    );
+                }
+                true
+            }
+        };
+        match (hello.supported_groups(), hello.key_share()) {
+            (Some(_), Some(_)) => {}
+            // The hello follows RFC 9846 §9.2, but offers only PSKs without
+            // (EC)DHE.
+            (None, None) if !psk_dhe => {
+                return Err(ClientHelloRequirementError::OnlyPskKeyExchange.into());
+            }
+            (None, _) => return Err(ClientHelloRequirementError::MissingSupportedGroups.into()),
+            (Some(_), None) => return Err(ClientHelloRequirementError::MissingKeyShare.into()),
         }
         let transport_parameters = hello
             .extensions()
@@ -65,7 +81,7 @@ impl<S> CheckedClientHello<S> {
                 ClientHelloExtension::QuicTransportParameters(data) => Some(data.data().clone()),
                 _ => None,
             })
-            .ok_or(ClientHelloError::MissingQuicTransportParameters)?;
+            .ok_or(ClientHelloRequirementError::MissingQuicTransportParameters)?;
         Ok(Self {
             accepted,
             transport_parameters,
@@ -114,7 +130,8 @@ impl<S> CheckedClientHello<S> {
     }
 
     /// The signature schemes, which a server that authenticates with a
-    /// certificate requires (RFC 9846 §9.2).
+    /// certificate requires (RFC 9846 §9.2). A ClientHello with
+    /// `pre_shared_key` may lack them.
     ///
     /// # Errors
     ///
@@ -140,21 +157,53 @@ fn psk_modes(hello: &ClientHello<Bytes>) -> Option<&[PskKeyExchangeMode]> {
         })
 }
 
-/// A ClientHello lacks `signature_algorithms`, which a server that presents
-/// a certificate requires.
+/// A ClientHello lacks `signature_algorithms`, which it needs without
+/// `pre_shared_key`, and whenever the server presents a certificate
+/// (RFC 9846 §9.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 #[snafu(display("ClientHello lacks signature_algorithms"))]
 pub struct MissingSignatureAlgorithmsError;
 
+impl MissingSignatureAlgorithmsError {
+    /// The alert the failure calls for.
+    pub const fn alert(self) -> AlertDescription {
+        AlertDescription::MISSING_EXTENSION
+    }
+}
+
 /// Failures of [`CheckedClientHello::check`].
-#[derive(Debug, Snafu)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 pub enum ClientHelloError {
-    /// The legacy_session_id is not empty, a PROTOCOL_VIOLATION of QUIC.
+    /// The legacy_session_id is not empty, a PROTOCOL_VIOLATION of QUIC and
+    /// no TLS alert.
     #[snafu(transparent)]
     LegacySessionId {
         /// The session ID.
         source: LegacySessionIdError,
     },
+    /// The ClientHello does not offer what the server requires.
+    #[snafu(transparent)]
+    Requirement {
+        /// What it lacks.
+        source: ClientHelloRequirementError,
+    },
+}
+
+impl ClientHelloError {
+    /// The alert the failure calls for, `None` for a violation of QUIC's
+    /// rules for TLS.
+    pub const fn alert(self) -> Option<AlertDescription> {
+        match self {
+            Self::LegacySessionId { .. } => None,
+            Self::Requirement { source } => Some(source.alert()),
+        }
+    }
+}
+
+/// A ClientHello does not offer what a server of TLS 1.3 with (EC)DHE in
+/// QUIC requires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
+pub enum ClientHelloRequirementError {
     /// TLS 1.3 is not in `supported_versions`.
     #[snafu(display("ClientHello does not offer TLS 1.3"))]
     UnsupportedVersion,
@@ -164,10 +213,39 @@ pub enum ClientHelloError {
     /// There is no `key_share`.
     #[snafu(display("ClientHello lacks key_share"))]
     MissingKeyShare,
+    /// There is `pre_shared_key` without psk_dhe_ke, and neither
+    /// `supported_groups` nor `key_share`: the ClientHello is valid, and
+    /// has no key exchange in common with the server.
+    #[snafu(display("ClientHello offers only PSKs without (EC)DHE"))]
+    OnlyPskKeyExchange,
+    /// There is neither `pre_shared_key` nor `signature_algorithms`.
+    #[snafu(transparent)]
+    MissingSignatureAlgorithms {
+        /// The failure.
+        source: MissingSignatureAlgorithmsError,
+    },
     /// There is `pre_shared_key` without `psk_key_exchange_modes`.
     #[snafu(display("ClientHello lacks psk_key_exchange_modes"))]
     MissingPskKeyExchangeModes,
     /// There is no `quic_transport_parameters`.
     #[snafu(display("ClientHello lacks quic_transport_parameters"))]
     MissingQuicTransportParameters,
+}
+
+impl ClientHelloRequirementError {
+    /// The alert the failure calls for: protocol_version without TLS 1.3
+    /// (RFC 9846 §4.3.1), handshake_failure without a common key exchange
+    /// (§4.2.1), and missing_extension for a required extension (§9.2,
+    /// §4.3.9, RFC 9001 §8.2).
+    pub const fn alert(self) -> AlertDescription {
+        match self {
+            Self::UnsupportedVersion => AlertDescription::PROTOCOL_VERSION,
+            Self::OnlyPskKeyExchange => AlertDescription::HANDSHAKE_FAILURE,
+            Self::MissingSignatureAlgorithms { source } => source.alert(),
+            Self::MissingSupportedGroups
+            | Self::MissingKeyShare
+            | Self::MissingPskKeyExchangeModes
+            | Self::MissingQuicTransportParameters => AlertDescription::MISSING_EXTENSION,
+        }
+    }
 }

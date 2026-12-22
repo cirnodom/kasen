@@ -156,8 +156,13 @@ impl<T: CodePoint> CodePointList<T> {
     /// [`LengthOutOfRangeError`], in bytes, if `items` is empty or too long for
     /// the length field.
     pub fn new(items: Vec<T>) -> Result<Self, LengthOutOfRangeError> {
-        LengthOutOfRangeError::check(2 * items.len(), Self::byte_range())?;
+        Self::check_count(items.len())?;
         Ok(Self { items })
+    }
+
+    /// Checks that a list can have `count` items.
+    pub(crate) fn check_count(count: usize) -> Result<(), LengthOutOfRangeError> {
+        LengthOutOfRangeError::check(2 * count, Self::byte_range())
     }
 
     /// The encoded lengths a list can have, without its length field: with

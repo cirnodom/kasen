@@ -788,7 +788,7 @@ impl ServerHelloError {
 }
 
 /// The alert of [`ServerHelloError::KeyExchange`].
-pub(crate) fn key_exchange_alert(error: &CompleteError) -> AlertDescription {
+fn key_exchange_alert(error: &CompleteError) -> AlertDescription {
     match error {
         CompleteError::InvalidPeerShare { .. } => AlertDescription::ILLEGAL_PARAMETER,
         CompleteError::Decapsulation { .. } => AlertDescription::INTERNAL_ERROR,

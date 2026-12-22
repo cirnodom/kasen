@@ -158,13 +158,10 @@ fn early_data_accepted_after_a_retry_fails_with_unsupported_extension() {
         Some(ClientEvent::EarlyDataOffered(_))
     ));
     let end = run.client_end;
-    assert!(
-        matches!(
-            end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-            Some(ClientAlertError::Unsolicited {
-                extension: ExtensionType::EARLY_DATA
-            })
-        ),
+    assert_eq!(
+        end.as_ref()
+            .and_then(|end| unsolicited(end.as_ref().err()?.failure()?)),
+        Some(ExtensionType::EARLY_DATA),
         "{end:?}"
     );
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);

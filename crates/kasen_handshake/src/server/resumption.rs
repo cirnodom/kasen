@@ -12,6 +12,7 @@
 //! policy does not open an expired one.
 
 use crate::{
+    alert::AlertDescription,
     clock::{Clock, elapsed},
     crypto::TlsCrypto,
     engine::ResumptionScope,
@@ -311,4 +312,15 @@ pub enum ResumptionError {
         /// The failure.
         source: BinderMismatchError,
     },
+}
+
+impl ResumptionError {
+    /// The alert the failure calls for: internal_error for the ticket
+    /// policy's own mistake, and that of the source otherwise.
+    pub fn alert(&self) -> AlertDescription {
+        match self {
+            Self::TicketIndex { .. } => AlertDescription::INTERNAL_ERROR,
+            Self::Binder { source } => source.alert(),
+        }
+    }
 }

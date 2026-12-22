@@ -109,7 +109,7 @@ use snafu::Snafu;
 mod alerts;
 mod handshake;
 
-pub use alerts::{RequiredExtension, ServerAlertError};
+pub use alerts::ServerAlertError;
 pub use handshake::{
     HelloRetryRequestWrittenState, RetriedClientHelloReadState, ServerFinishedWrittenState,
     ServerHandshake, ServerHandshakeCompletedState, ServerHelloWrittenState,

@@ -2,6 +2,7 @@
 //! offered, which the checks of the server's messages compare against.
 
 use crate::{
+    alert::AlertDescription,
     cipher_suite::SupportedSuite,
     client::{ServerTarget, offering::Offer, ticket::StoredTicket},
     clock::Clock,
@@ -93,12 +94,11 @@ pub struct ClientHelloInput<C> {
     pub transport_parameters: OpaqueData<Bytes>,
     /// The ALPN protocols.
     pub application_protocols: Option<ProtocolNameList<Bytes>>,
-    /// The ticket to resume with. It is offered only when a suite of the
-    /// offer has its hash.
+    /// The ticket to resume with. It is offered only within its
+    /// ticket_lifetime and when a suite of the offer has its hash.
     ///
-    /// [`client_hello`] checks neither its age nor the server it came from:
-    /// the caller passes only a ticket of `target` that is within its
-    /// ticket_lifetime (RFC 9846 §4.3.11.1, §4.7.1), as
+    /// [`client_hello`] does not check the server it came from: the caller
+    /// passes only a ticket of `target`, as
     /// [`ClientTicketStore::take`](crate::client::ticket::ClientTicketStore::take)
     /// returns.
     pub ticket: Option<StoredTicket>,
@@ -197,12 +197,6 @@ pub enum ClientHelloError {
         /// The failure.
         source: RandomError,
     },
-    /// A list of the offer does not fit the ClientHello.
-    #[snafu(display("offered list too long"))]
-    OfferList {
-        /// The failure.
-        source: LengthOutOfRangeError,
-    },
     /// The ticket cannot be offered as a PSK identity.
     #[snafu(display("ticket cannot be offered"))]
     TicketIdentity {
@@ -223,8 +217,18 @@ pub enum ClientHelloError {
     },
 }
 
+impl ClientHelloError {
+    /// The alert the failure calls for.
+    pub const fn alert(&self) -> AlertDescription {
+        AlertDescription::INTERNAL_ERROR
+    }
+}
+
 /// Makes the first ClientHello of `input`: the key shares, the random, the
 /// extensions, the binder of the ticket, and whether 0-RTT is offered.
+///
+/// A ticket past its ticket_lifetime, which is 7 days at most, counts as
+/// none (RFC 9846 §4.3.11.1, §4.7.1).
 ///
 /// 0-RTT is offered when `input.early_data`, the ticket allows it, the
 /// ticket's application protocol is offered again and its suite is offered
@@ -247,6 +251,8 @@ pub fn client_hello<C: TlsCrypto + Clone>(
         ticket,
         early_data,
     } = input;
+    let now = clock.now();
+    let ticket = ticket.filter(|ticket| !ticket.expired(now));
     let ticket = ticket.and_then(|ticket| {
         let hash = offer
             .suites()
@@ -359,7 +365,8 @@ impl<C: TlsCrypto> Kept<C> {
                 .map(SupportedSuite::suite)
                 .collect(),
         )
-        .context(OfferListSnafu)?;
+        // invariant: `Offer` checks the length of its lists.
+        .expect("the suites of an offer");
         let groups = CodePointList::new(
             self.offer
                 .groups()
@@ -367,9 +374,11 @@ impl<C: TlsCrypto> Kept<C> {
                 .map(Supported::algorithm)
                 .collect(),
         )
-        .context(OfferListSnafu)?;
-        let schemes =
-            CodePointList::new(self.offered.signature_schemes.clone()).context(OfferListSnafu)?;
+        // invariant: as for the suites.
+        .expect("the groups of an offer");
+        let schemes = CodePointList::new(self.offered.signature_schemes.clone())
+            // invariant: as for the suites.
+            .expect("the signature schemes of an offer");
         let shares = self
             .exchanges
             .iter()

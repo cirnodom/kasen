@@ -4,46 +4,38 @@
 
 use super::*;
 use kasen_handshake::{
-    cipher_suite::SupportedSuite,
-    extension::pre_shared_key::{OfferedPsks, PskBinderEntry, PskIdentity, PskIndex},
+    extension::pre_shared_key::{OfferedPsks, PskBinderEntry, PskIdentity},
     message::codec::ReadHandshakeMessageError,
     schedule::ResumptionPsk,
-    server::{
-        choice::{Choice, ClientOffer, NoCommonParametersError, ParameterChoice},
-        engine::Negotiated,
-        hello::{CheckedClientHello, ClientHelloError},
-        resumption::{DeclineReason, ResumptionDecision, ResumptionError, VerifiedResumption},
-        selection::{Selection, SelectionError, SelectionOutcome},
-        targets::SelectedTarget,
-        ticket::{
-            ClientHelloKey, Issuing as _, Opened, Resumable, TicketPolicy as _, TicketSlot as _,
-            TicketState,
-        },
-    },
+    server::ticket::{Issuing as _, Resumable, TicketPolicy as _, TicketSlot as _},
 };
-use nitori_crypto::{Hash, RunningHash, Secret};
+use nitori_crypto::Secret;
 
-const PSK: [u8; 32] = [0x42; 32];
-const AGE_ADD: u32 = 0x0102_0304;
+pub(super) const PSK: [u8; 32] = [0x42; 32];
+pub(super) const AGE_ADD: u32 = 0x0102_0304;
 
 /// What varies between the hand-written ClientHellos.
 #[derive(Clone, Copy)]
-struct Hello {
-    suite: CipherSuite,
-    groups: &'static [NamedGroup],
-    shares: &'static [NamedGroup],
-    psk_mode: Option<PskKeyExchangeMode>,
-    supported_groups: bool,
-    key_share: bool,
-    signature_algorithms: bool,
-    early_data: bool,
+pub(super) struct Hello {
+    pub(super) suite: CipherSuite,
+    pub(super) groups: &'static [NamedGroup],
+    pub(super) shares: &'static [NamedGroup],
+    /// The ticket; without it, no early_data either.
+    pub(super) pre_shared_key: bool,
+    pub(super) psk_mode: Option<PskKeyExchangeMode>,
+    pub(super) supported_groups: bool,
+    pub(super) key_share: bool,
+    pub(super) signature_algorithms: bool,
+    /// The one application protocol it offers.
+    pub(super) protocol: Option<&'static [u8]>,
+    pub(super) early_data: bool,
     /// An identity the server does not know, before the ticket.
-    unknown_identity_first: bool,
+    pub(super) unknown_identity_first: bool,
     /// And one after it.
-    unknown_identity_last: bool,
-    session_id: &'static [u8],
+    pub(super) unknown_identity_last: bool,
+    pub(super) session_id: &'static [u8],
     /// The age the client states for its ticket, in milliseconds.
-    age_millis: u32,
+    pub(super) age_millis: u32,
 }
 
 const BOTH: &[NamedGroup] = &[NamedGroup::X25519, NamedGroup::SECP256R1];
@@ -51,14 +43,16 @@ const X25519: &[NamedGroup] = &[NamedGroup::X25519];
 const P256: &[NamedGroup] = &[NamedGroup::SECP256R1];
 
 /// A ClientHello the server takes as it is, 0-RTT included.
-const GOOD: Hello = Hello {
+pub(super) const GOOD: Hello = Hello {
     suite: CipherSuite::TLS_AES_128_GCM_SHA256,
     groups: BOTH,
     shares: X25519,
+    pre_shared_key: true,
     psk_mode: Some(PskKeyExchangeMode::PSK_DHE_KE),
     supported_groups: true,
     key_share: true,
     signature_algorithms: true,
+    protocol: Some(b"h3"),
     early_data: true,
     unknown_identity_first: false,
     unknown_identity_last: false,
@@ -68,8 +62,8 @@ const GOOD: Hello = Hello {
 
 /// One connection: its ClientHellos, its ticket and the server's limit.
 #[derive(Clone, Copy)]
-struct Case {
-    first: Hello,
+pub(super) struct Case {
+    pub(super) first: Hello,
     second: Option<Hello>,
     ticket_target: &'static str,
     ticket_suite: CipherSuite,
@@ -80,7 +74,7 @@ struct Case {
     second_open_fails: bool,
 }
 
-const CASE: Case = Case {
+pub(super) const CASE: Case = Case {
     first: GOOD,
     second: None,
     ticket_target: "web",
@@ -123,7 +117,7 @@ impl HelloLayers for SecondOpen {
 }
 
 /// A first share of P-256 alone, which draws a HelloRetryRequest.
-const RETRY: Case = Case {
+pub(super) const RETRY: Case = Case {
     first: Hello {
         shares: P256,
         ..GOOD
@@ -133,7 +127,7 @@ const RETRY: Case = Case {
 };
 
 /// Puts a ticket that allows 0-RTT into the server's table.
-fn ticket(endpoints: &Endpoints, case: &Case) -> Bytes {
+pub(super) fn ticket(endpoints: &Endpoints, case: &Case) -> Bytes {
     let session = Resumable {
         suite: case.ticket_suite,
         application_protocol: Some(h3()),
@@ -159,7 +153,11 @@ fn ticket(endpoints: &Endpoints, case: &Case) -> Bytes {
 
 /// A ClientHello with one PSK and early_data, its binder over `transcript`,
 /// which holds what precedes it.
-fn hello(spec: Hello, identity: &Bytes, transcript: Transcript<Client, AwsLcBackend>) -> Vec<u8> {
+pub(super) fn hello(
+    spec: Hello,
+    identity: &Bytes,
+    transcript: Transcript<Client, AwsLcBackend>,
+) -> Vec<u8> {
     let shares: Vec<_> = spec
         .shares
         .iter()
@@ -178,13 +176,16 @@ fn hello(spec: Hello, identity: &Bytes, transcript: Transcript<Client, AwsLcBack
             ClientHelloExtension::SupportedVersions(
                 CodePointList::new(vec![ProtocolVersion::TLS_1_3]).unwrap(),
             ),
-            ClientHelloExtension::ApplicationLayerProtocolNegotiation(
-                ProtocolNameList::new(vec![h3()]).unwrap(),
-            ),
             ClientHelloExtension::QuicTransportParameters(
                 OpaqueData::new(Bytes::from_static(b"client parameters")).unwrap(),
             ),
         ];
+        if let Some(protocol) = spec.protocol {
+            let protocol = ProtocolName::new(Bytes::from_static(protocol)).unwrap();
+            extensions.push(ClientHelloExtension::ApplicationLayerProtocolNegotiation(
+                ProtocolNameList::new(vec![protocol]).unwrap(),
+            ));
+        }
         if spec.supported_groups {
             extensions.push(ClientHelloExtension::SupportedGroups(
                 CodePointList::new(spec.groups.to_vec()).unwrap(),
@@ -205,7 +206,7 @@ fn hello(spec: Hello, identity: &Bytes, transcript: Transcript<Client, AwsLcBack
                 ByteCodePointList::new(vec![mode]).unwrap(),
             ));
         }
-        if spec.early_data {
+        if spec.pre_shared_key && spec.early_data {
             extensions.push(ClientHelloExtension::EarlyData);
         }
         let mut identities = vec![
@@ -224,9 +225,11 @@ fn hello(spec: Hello, identity: &Bytes, transcript: Transcript<Client, AwsLcBack
             identities.push(PskIdentity::new(Bytes::from_static(&[9; 16]), 0).unwrap());
             binders.push(PskBinderEntry::new(Bytes::from_static(&[0; 32])).unwrap());
         }
-        extensions.push(ClientHelloExtension::PreSharedKey(
-            OfferedPsks::new(identities, binders).unwrap(),
-        ));
+        if spec.pre_shared_key {
+            extensions.push(ClientHelloExtension::PreSharedKey(
+                OfferedPsks::new(identities, binders).unwrap(),
+            ));
+        }
         let hello = ClientHello::new(
             ProtocolVersion::TLS_1_2,
             HelloRandom([7; 32]),
@@ -237,7 +240,7 @@ fn hello(spec: Hello, identity: &Bytes, transcript: Transcript<Client, AwsLcBack
         .unwrap();
         let mut encoded = Vec::new();
         write_client_hello(&mut encoded, &hello);
-        (encoded, hello.binders_len().unwrap())
+        (encoded, hello.binders_len().unwrap_or(0))
     };
     let (unbound, binders) = build(Bytes::from_static(&[0; 32]));
     let binder = transcript
@@ -247,7 +250,7 @@ fn hello(spec: Hello, identity: &Bytes, transcript: Transcript<Client, AwsLcBack
     build(Bytes::copy_from_slice(binder.as_bytes())).0
 }
 
-fn transcript() -> Transcript<Client, AwsLcBackend> {
+pub(super) fn transcript() -> Transcript<Client, AwsLcBackend> {
     let hash = AwsLcBackend.hash_algorithm(HashAlgorithm::Sha256).unwrap();
     Transcript::new(&AwsLcBackend, hash)
 }
@@ -446,7 +449,7 @@ fn a_psk_without_key_exchange_modes_is_refused() {
         Case { first, ..CASE },
         refused(
             AlertDescription::MISSING_EXTENSION,
-            "MissingExtension { extension: PskKeyExchangeModes }",
+            "ClientHelloRequirement { source: MissingPskKeyExchangeModes }",
         ),
     );
 }
@@ -468,7 +471,10 @@ fn a_second_hello_with_another_share_besides_the_requested_one_is_refused() {
     });
     expect(
         Case { second, ..RETRY },
-        refused(AlertDescription::ILLEGAL_PARAMETER, "RetryKeyShare"),
+        refused(
+            AlertDescription::ILLEGAL_PARAMETER,
+            "Retry { source: KeyShare }",
+        ),
     );
 }
 
@@ -480,7 +486,10 @@ fn a_second_hello_that_withdraws_the_group_is_refused() {
     });
     expect(
         Case { second, ..RETRY },
-        refused(AlertDescription::ILLEGAL_PARAMETER, "RetryOffer"),
+        refused(
+            AlertDescription::ILLEGAL_PARAMETER,
+            "Retry { source: GroupWithdrawn }",
+        ),
     );
 }
 
@@ -492,7 +501,10 @@ fn a_second_hello_that_withdraws_the_suite_is_refused() {
     });
     expect(
         Case { second, ..RETRY },
-        refused(AlertDescription::ILLEGAL_PARAMETER, "RetryOffer"),
+        refused(
+            AlertDescription::ILLEGAL_PARAMETER,
+            "Retry { source: SuiteWithdrawn }",
+        ),
     );
 }
 
@@ -509,7 +521,7 @@ fn a_hello_without_supported_groups_or_key_share_is_refused() {
         },
         refused(
             AlertDescription::MISSING_EXTENSION,
-            "MissingExtension { extension: SupportedGroups }",
+            "ClientHelloRequirement { source: MissingSupportedGroups }",
         ),
     );
     let without_shares = Hello {
@@ -523,7 +535,7 @@ fn a_hello_without_supported_groups_or_key_share_is_refused() {
         },
         refused(
             AlertDescription::MISSING_EXTENSION,
-            "MissingExtension { extension: KeyShare }",
+            "ClientHelloRequirement { source: MissingKeyShare }",
         ),
     );
 }
@@ -544,7 +556,7 @@ fn a_full_handshake_without_signature_algorithms_is_refused() {
         },
         refused(
             AlertDescription::MISSING_EXTENSION,
-            "MissingExtension { extension: SignatureAlgorithms }",
+            "SignatureAlgorithms { source: MissingSignatureAlgorithmsError }",
         ),
     );
 }
@@ -590,357 +602,6 @@ fn a_second_hello_with_a_session_id_is_a_protocol_violation() {
             failure: "ProtocolViolation".to_owned(),
         }),
     );
-}
-
-/// The check of the pieces refuses a session ID by itself, for layers that
-/// hand over another ClientHello than the one received (RFC 9001 §8.4).
-#[test]
-fn a_checked_client_hello_has_no_session_id() {
-    let spec = Hello {
-        session_id: &[1; 8],
-        ..GOOD
-    };
-    let message = hello(spec, &Bytes::from_static(&[9; 16]), transcript())
-        .as_slice()
-        .sync_read_handshake_message_unpin(MessageLimits::default(), None)
-        .unwrap();
-    let result = CheckedClientHello::check(AcceptedHello::decode(message, ()).unwrap());
-    assert!(matches!(
-        result,
-        Err(ClientHelloError::LegacySessionId { .. })
-    ));
-}
-
-/// A choice outside the client's offer is refused.
-#[test]
-fn a_choice_the_client_did_not_offer_is_refused() {
-    struct Unoffered;
-    impl ParameterChoice<AwsLcBackend, &'static str> for Unoffered {
-        fn choose(
-            &self,
-            backend: &AwsLcBackend,
-            _: &ClientOffer<'_>,
-            _: &SelectedTarget<&'static str>,
-        ) -> Result<Choice<AwsLcBackend>, NoCommonParametersError> {
-            Ok(Choice::new(
-                SupportedSuite::new(backend, CipherSuite::TLS_AES_256_GCM_SHA384).unwrap(),
-                backend.named_group(NamedGroup::X25519).unwrap(),
-            ))
-        }
-    }
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
-    let result = Selection::check(&AwsLcBackend, checked(&message), selected(), &Unoffered);
-    assert!(matches!(result, Err(SelectionError::SuiteNotOffered)));
-}
-
-#[test]
-fn a_group_the_client_did_not_offer_is_refused() {
-    struct Unoffered;
-    impl ParameterChoice<AwsLcBackend, &'static str> for Unoffered {
-        fn choose(
-            &self,
-            backend: &AwsLcBackend,
-            _: &ClientOffer<'_>,
-            _: &SelectedTarget<&'static str>,
-        ) -> Result<Choice<AwsLcBackend>, NoCommonParametersError> {
-            Ok(Choice::new(
-                SupportedSuite::new(backend, CipherSuite::TLS_AES_128_GCM_SHA256).unwrap(),
-                backend.named_group(NamedGroup::SECP384R1).unwrap(),
-            ))
-        }
-    }
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
-    let result = Selection::check(&AwsLcBackend, checked(&message), selected(), &Unoffered);
-    assert!(matches!(result, Err(SelectionError::GroupNotOffered)));
-}
-
-/// A caller that opens tickets without [`CheckedClientHello::offered_psks`]
-/// still cannot resume without psk_dhe_ke, nor name an identity that was not
-/// offered; a PSK mode of psk_ke alone leaves no PSKs to open.
-#[test]
-fn verifying_a_resumption_checks_the_offer_itself() {
-    let endpoints = Endpoints::new();
-    let identity = ticket(&endpoints, &CASE);
-    let psk_ke = Hello {
-        psk_mode: Some(PskKeyExchangeMode::PSK_KE),
-        ..GOOD
-    };
-    // psk_ke alone with the offered index, and psk_dhe_ke with one not offered.
-    for (spec, psk_dhe, index) in [(psk_ke, false, 0), (GOOD, true, 1)] {
-        let message = hello(spec, &identity, transcript());
-        let hello = checked(&message);
-        assert_eq!(hello.psk_dhe(), psk_dhe);
-        assert_eq!(hello.offered_psks().is_some(), psk_dhe);
-        let offered = hello.client_hello().pre_shared_key().unwrap();
-        let (_, opened) = ready(endpoints.server_tickets.open(offered)).unwrap();
-        let result = VerifiedResumption::verify(
-            &AwsLcBackend,
-            select(&message),
-            Some((PskIndex::new(index), opened)),
-            &ResumptionScope::empty(),
-            None,
-            endpoints.clock.as_ref(),
-        );
-        if !psk_dhe {
-            assert!(matches!(
-                result,
-                Ok(ResumptionDecision::Declined {
-                    reason: DeclineReason::PskDheNotOffered,
-                    ..
-                })
-            ));
-        } else {
-            assert!(matches!(result, Err(ResumptionError::TicketIndex { .. })));
-        }
-    }
-}
-
-fn checked(message: &[u8]) -> CheckedClientHello {
-    let message = message
-        .to_vec()
-        .as_slice()
-        .sync_read_handshake_message_unpin(MessageLimits::default(), None)
-        .unwrap();
-    CheckedClientHello::check(AcceptedHello::decode(message, ()).unwrap()).unwrap()
-}
-
-fn selected() -> SelectedTarget<&'static str> {
-    SelectedTarget {
-        target: "web",
-        application_protocol: Some(h3()),
-    }
-}
-
-fn choice() -> impl ParameterChoice<AwsLcBackend, &'static str> {
-    PreferenceTable::new(
-        vec![CipherSuite::TLS_AES_128_GCM_SHA256],
-        vec![NamedGroup::X25519],
-        GroupPreference::KeyShareFirst,
-    )
-}
-
-/// The selection of a ClientHello taken as a first one.
-fn select(message: &[u8]) -> Selection<AwsLcBackend, &'static str> {
-    let Ok(SelectionOutcome::Selected(selection)) =
-        Selection::check(&AwsLcBackend, checked(message), selected(), &choice())
-    else {
-        panic!("a share of the group")
-    };
-    selection
-}
-
-/// A ticket of a policy that answers `admits` to 0-RTT, whatever the ticket
-/// says, and records the key it was asked about.
-struct FixedPolicy<'a> {
-    psk: ResumptionPsk,
-    state: TicketState<&'static str>,
-    admits: bool,
-    key: Option<&'a core::cell::Cell<Option<ClientHelloKey>>>,
-}
-
-impl Opened<&'static str> for FixedPolicy<'_> {
-    type Admitting = core::future::Ready<bool>;
-
-    fn psk(&self) -> &ResumptionPsk {
-        &self.psk
-    }
-
-    fn state(&self) -> &TicketState<&'static str> {
-        &self.state
-    }
-
-    fn admit_early_data(self, hello: impl FnOnce() -> ClientHelloKey) -> Self::Admitting {
-        if let Some(key) = self.key {
-            key.set(Some(hello()));
-        }
-        core::future::ready(self.admits)
-    }
-}
-
-/// A ticket the server takes, 0-RTT included.
-fn fixed<'a>() -> FixedPolicy<'a> {
-    FixedPolicy {
-        admits: true,
-        key: None,
-        psk: ResumptionPsk::new(Secret::new(&PSK).unwrap()),
-        state: TicketState {
-            resumable: Resumable {
-                suite: CipherSuite::TLS_AES_128_GCM_SHA256,
-                application_protocol: Some(h3()),
-                target: "web",
-                transport_parameters: Bytes::from_static(b"server parameters"),
-                scope: ResumptionScope::empty(),
-                authenticated_at: now(),
-            },
-            ticket_age_add: AGE_ADD,
-            issued_at: now(),
-            lifetime: TicketLifetime::new(3600).unwrap(),
-            early_data: true,
-        },
-    }
-}
-
-/// Verifies `ticket` for `selection`, under a limit of an hour.
-fn decide<'a>(
-    selection: Selection<AwsLcBackend, &'static str>,
-    ticket: Option<FixedPolicy<'a>>,
-    scope: &ResumptionScope,
-) -> Result<ResumptionDecision<AwsLcBackend, &'static str, (), FixedPolicy<'a>>, ResumptionError> {
-    VerifiedResumption::verify(
-        &AwsLcBackend,
-        selection,
-        ticket.map(|ticket| (PskIndex::new(0), ticket)),
-        scope,
-        Some(Duration::from_secs(3600)),
-        &Arc::clone(&Endpoints::new().clock),
-    )
-}
-
-/// Asks for 0-RTT on a verified resumption.
-fn admits(
-    decision: Result<
-        ResumptionDecision<AwsLcBackend, &'static str, (), FixedPolicy<'_>>,
-        ResumptionError,
-    >,
-) -> bool {
-    let Ok(ResumptionDecision::Verified(resumption)) = decision else {
-        panic!("a verified resumption")
-    };
-    let negotiated = Negotiated {
-        local: OpaqueData::new(Bytes::from_static(b"server parameters")).unwrap(),
-        early_data: true,
-        resumption_scope: ResumptionScope::empty(),
-    };
-    ready(resumption.admit_early_data(
-        &negotiated,
-        Endpoints::new().clock.as_ref(),
-        Duration::from_secs(10),
-    ))
-    .zero_rtt
-    .is_some()
-}
-
-/// The HelloRetryRequest and the second ClientHello of `RETRY`, with the
-/// binder over the transcript a client keeps.
-fn retried_hellos() -> (Vec<u8>, Vec<u8>) {
-    let identity = Bytes::from_static(&[9; 16]);
-    let first = hello(RETRY.first, &identity, transcript());
-    let second = hello(GOOD, &identity, transcript().add(&first).retry(b"retry"));
-    (first, second)
-}
-
-#[test]
-fn early_data_needs_a_ticket_that_allows_it() {
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
-    let scope = ResumptionScope::empty();
-    assert!(admits(decide(select(&message), Some(fixed()), &scope)));
-    let mut ticket = fixed();
-    ticket.state.early_data = false;
-    assert!(!admits(decide(select(&message), Some(ticket), &scope)));
-}
-
-/// The policy's answer keeps replayed 0-RTT out (RFC 9846 §8).
-#[test]
-fn early_data_the_ticket_policy_refuses_is_not_admitted() {
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
-    let mut ticket = fixed();
-    ticket.admits = false;
-    assert!(!admits(decide(
-        select(&message),
-        Some(ticket),
-        &ResumptionScope::empty()
-    )));
-}
-
-/// The selection a retry leads to knows of it, and keeps 0-RTT out.
-#[test]
-fn a_selection_after_a_retry_keeps_early_data_out() {
-    let (first, second) = retried_hellos();
-    let Ok(SelectionOutcome::Retry(request)) =
-        Selection::check(&AwsLcBackend, checked(&first), selected(), &choice())
-    else {
-        panic!("no share of the group")
-    };
-    let selection = request.check_retried(b"retry", checked(&second)).unwrap();
-    assert!(!admits(decide(
-        selection,
-        Some(fixed()),
-        &ResumptionScope::empty()
-    )));
-}
-
-/// A server that drops the retry request and takes the second ClientHello
-/// for a first one has a transcript without the HelloRetryRequest: the binder
-/// does not match.
-#[test]
-fn a_second_hello_taken_for_a_first_one_cannot_resume() {
-    let (_, second) = retried_hellos();
-    let result = decide(select(&second), Some(fixed()), &ResumptionScope::empty());
-    assert!(matches!(result, Err(ResumptionError::Binder { .. })));
-}
-
-#[test]
-fn a_server_that_does_not_resume_says_why() {
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
-    let mut expired = fixed();
-    expired.state.resumable.authenticated_at = now() - Duration::from_secs(7200);
-    let mut hash = fixed();
-    hash.state.resumable.suite = CipherSuite::TLS_AES_256_GCM_SHA384;
-    let mut target = fixed();
-    target.state.resumable.target = "other";
-    let empty = ResumptionScope::empty();
-    let other = ResumptionScope::from_static(b"other");
-    for (ticket, scope, expected) in [
-        (None, &empty, DeclineReason::NoTicket),
-        (Some(expired), &empty, DeclineReason::ResumptionExpired),
-        (Some(hash), &empty, DeclineReason::HashMismatch),
-        (Some(target), &empty, DeclineReason::TargetMismatch),
-        (Some(fixed()), &other, DeclineReason::ScopeMismatch),
-    ] {
-        let Ok(ResumptionDecision::Declined { reason, .. }) =
-            decide(select(&message), ticket, scope)
-        else {
-            panic!("{expected:?}")
-        };
-        assert_eq!(reason, expected);
-    }
-}
-
-/// The anti-replay key is the hash of the ClientHello up to its binders
-/// (RFC 9846 §8.2): another binder does not change it.
-#[test]
-fn the_anti_replay_key_covers_the_client_hello_without_its_binders() {
-    let spec = Hello {
-        unknown_identity_last: true,
-        ..GOOD
-    };
-    let mut message = hello(spec, &Bytes::from_static(&[9; 16]), transcript());
-    let key_of = |message: &[u8]| {
-        let key = core::cell::Cell::new(None);
-        let mut ticket = fixed();
-        ticket.key = Some(&key);
-        admits(decide(
-            select(message),
-            Some(ticket),
-            &ResumptionScope::empty(),
-        ));
-        key.get().expect("the policy was asked")
-    };
-    let key = key_of(&message);
-
-    let binders = checked(&message)
-        .client_hello()
-        .pre_shared_key()
-        .unwrap()
-        .binders_len();
-    let sha256 = AwsLcBackend.hash_algorithm(HashAlgorithm::Sha256).unwrap();
-    let mut digest = Hash::start(&AwsLcBackend, sha256);
-    digest.update(&message[..message.len() - binders]);
-    assert_eq!(key, ClientHelloKey::new(digest.finish()));
-
-    // The last byte is in the binder of the unknown identity.
-    *message.last_mut().unwrap() ^= 1;
-    assert_eq!(key_of(&message), key);
 }
 
 /// A second ClientHello with a session ID is refused before the layers open

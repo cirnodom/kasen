@@ -37,6 +37,9 @@ pub mod encrypted_extensions;
 pub mod new_session_ticket;
 pub mod server_hello;
 
+#[cfg(test)]
+mod tests;
+
 /// A server message carries an extension the corresponding ClientHello did
 /// not offer (RFC 9846 §4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
@@ -46,10 +49,6 @@ pub struct UnsolicitedExtensionError {
 }
 
 impl UnsolicitedExtensionError {
-    pub(crate) const fn new(extension: ExtensionType) -> Self {
-        Self { extension }
-    }
-
     /// The extension type.
     pub const fn extension(self) -> ExtensionType {
         self.extension

@@ -35,7 +35,9 @@ fn a_certificate_request_with_a_context_fails_with_illegal_parameter() {
     let end = connection.client_end;
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-        Some(ClientAlertError::CertificateRequestContext)
+        Some(ClientAlertError::CertificateRequest {
+            source: CheckCertificateRequestError::CertificateRequestContext
+        })
     ));
     assert_eq!(alert_of(end), AlertDescription::ILLEGAL_PARAMETER);
 }
@@ -65,7 +67,9 @@ fn a_server_certificate_with_a_context_fails_with_illegal_parameter() {
     let end = connection.client_end;
     assert!(matches!(
         end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
-        Some(ClientAlertError::CertificateContext)
+        Some(ClientAlertError::Certificate {
+            source: VerifyServerCertificateError::CertificateRequestContext
+        })
     ));
     assert_eq!(alert_of(end), AlertDescription::ILLEGAL_PARAMETER);
 }

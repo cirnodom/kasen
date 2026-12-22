@@ -32,6 +32,16 @@ use kasen_handshake::{
     cipher_suite::CipherSuite,
     client::{
         ServerTarget,
+        checks::{
+            certificate::{
+                CheckCertificateRequestError, ServerSignatureError, VerifyServerCertificateError,
+            },
+            encrypted_extensions::CheckEncryptedExtensionsError,
+            server_hello::{
+                CheckReplyError, CheckRetriedServerHelloError, HelloFieldError, RetryRequestError,
+                ServerHelloError,
+            },
+        },
         engine::{
             ClientAlertError, ClientHandshake, ClientHandshakeSettings, EarlyDataOffered,
             EarlyDataOutcome, EncryptedExtensionsRead, ServerFinishedRead, ServerHelloRead,
@@ -43,19 +53,25 @@ use kasen_handshake::{
     },
     clock::ManualClock,
     engine::{CryptoLevel, HandshakeError, ProtocolViolationError, ResumptionScope},
-    extension::alpn::{ProtocolName, ProtocolNameList},
+    extension::{
+        ExtensionType,
+        alpn::{ProtocolName, ProtocolNameList},
+    },
     message::{HandshakeType, new_session_ticket::TicketLifetime},
     schedule::{CertificateVerifyError, ExporterLabel, FinishedError},
     server::{
         choice::{GroupPreference, PreferenceTable},
         engine::{
-            ReadFirstClientHello, RequiredExtension, ServerAlertError, ServerHandshake,
-            ServerHandshakeCompleted, ServerHandshakeSettings, ServerHelloWriteOutcome,
-            ServerHelloWritten, WriteServerHelloStep,
+            ReadFirstClientHello, ServerAlertError, ServerHandshake, ServerHandshakeCompleted,
+            ServerHandshakeSettings, ServerHelloWriteOutcome, ServerHelloWritten,
+            WriteServerHelloStep,
         },
+        hello::{ClientHelloRequirementError, MissingSignatureAlgorithmsError},
         identity::CertifiedKey,
         layers::{AcceptedHello, HelloLayers, PassThroughLayers, PreopenedLayers},
         peer::NoCertificateRequest,
+        resumption::ResumptionError,
+        selection::{RetryError, SelectionError},
         targets::{PreselectedTarget, SniTargets, TargetSelection as _},
         ticket::ZeroRttOnceTicketTable,
     },
@@ -559,6 +575,38 @@ fn alert_of<T, F: kasen_handshake::alert::CallsForAlert, E: core::fmt::Debug>(
     }
 }
 
+/// The extension of a server message that `error` rejects as unsolicited.
+fn unsolicited<V>(error: &ClientAlertError<V>) -> Option<ExtensionType> {
+    let source = match error {
+        ClientAlertError::Reply {
+            source:
+                CheckReplyError::ServerHello {
+                    source: ServerHelloError::Field { source },
+                }
+                | CheckReplyError::HelloRetryRequest {
+                    source: RetryRequestError::Field { source },
+                },
+        }
+        | ClientAlertError::RetriedReply {
+            source:
+                CheckRetriedServerHelloError::ServerHello {
+                    source: ServerHelloError::Field { source },
+                },
+        } => match source {
+            HelloFieldError::Unsolicited { source } => source,
+            _ => return None,
+        },
+        ClientAlertError::EncryptedExtensions {
+            source: CheckEncryptedExtensionsError::Unsolicited { source },
+        }
+        | ClientAlertError::Certificate {
+            source: VerifyServerCertificateError::Unsolicited { source },
+        } => source,
+        _ => return None,
+    };
+    Some(source.extension())
+}
+
 /// Replaces the first occurrence of `pattern` in `bytes` with `replacement`
 /// of the same length.
 fn replace(bytes: &mut [u8], pattern: &[u8], replacement: &[u8]) {
@@ -637,6 +685,8 @@ mod retry_early_data;
 mod retry_preference;
 #[path = "handshake_engines/scripted_client.rs"]
 mod scripted_client;
+#[path = "handshake_engines/server_checks.rs"]
+mod server_checks;
 #[path = "handshake_engines/ticket_full.rs"]
 mod ticket_full;
 #[path = "handshake_engines/ticket_isolation.rs"]
