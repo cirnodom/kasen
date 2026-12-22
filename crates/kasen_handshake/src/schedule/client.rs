@@ -5,6 +5,11 @@
 //! splits there: only the certificate branch verifies a CertificateVerify,
 //! and both branches meet at [`Authenticated`], the only value that reads
 //! the server's Finished, so a client cannot skip authentication.
+//!
+//! These states are the key schedule, not the client's checks: they accept
+//! any ServerHello and EncryptedExtensions bytes, and any public key for
+//! CertificateVerify. A handshake function takes the checked path of
+//! [`client::checks`](crate::client::checks), whose states hold these.
 
 // `add` of each step adds a message to the transcript and returns the same
 // step by value; it is not addition.

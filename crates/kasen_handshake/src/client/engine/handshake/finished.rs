@@ -12,25 +12,27 @@ macro_rules! steps {
                 certificates,
                 clock,
                 key_log,
+                limits,
+                retried_group,
+                store_scope,
+                suite,
                 random,
                 target,
-                limits,
-                offer,
-                ticket,
-                suite,
-                offered_extensions,
-                retried_group,
-                handshake,
-                selected_protocol,
-                peer_parameters,
-                store_scope,
+                extensions,
             } = state;
             let hash = Some(suite.hash().algorithm());
+            let EncryptedExtensionsParts {
+                authentication,
+                application_protocol: selected_protocol,
+                early_data: _,
+                peer_transport_parameters: peer_parameters,
+            } = extensions;
 
             // The server authenticates, by certificate or by PSK.
-            let (authenticated, identity, requested) = match handshake.authentication() {
-                Authentication::Certificate(mut authentication) => {
-                    let mut message = read_message::<W, _>(
+            let (authenticated, identity, resumed_at, certificate_requested) = match authentication
+            {
+                ServerAuthentication::Certificate(awaiting) => {
+                    let message = read_message::<W, _>(
                         host,
                         limits,
                         hash,
@@ -40,48 +42,26 @@ macro_rules! steps {
                         ],
                     )
                     .await?;
-                    let mut requested = None;
-                    if message.handshake_type() == HandshakeType::CERTIFICATE_REQUEST {
-                        let request = read_certificate_request(&mut message.encoded().clone())
-                            .map_err(|source| {
-                                alert(ClientAlertError::CertificateRequest { source })
-                            })?;
-                        if !request.certificate_request_context().is_empty() {
-                            return Err(alert(ClientAlertError::CertificateRequestContext));
+                    let awaiting =
+                        if message.handshake_type() == HandshakeType::CERTIFICATE_REQUEST {
+                            let requested = awaiting
+                                .certificate_request(&message)
+                                .map_err(|error| alert(error.into()))?;
+                            if let Some(never) = certificates.select(&target, requested.request()) {
+                                match never {}
+                            }
+                            let message = read_message::<W, _>(
+                                host,
+                                limits,
+                                hash,
+                                &[ReceivedMessageType::Certificate],
+                            )
+                            .await?;
+                            requested.certificate(&verifier, &message).await
+                        } else {
+                            awaiting.certificate(&verifier, &message).await
                         }
-                        if let Some(never) = certificates.select(&target, &request) {
-                            match never {}
-                        }
-                        requested = Some(Bytes::copy_from_slice(
-                            request.certificate_request_context(),
-                        ));
-                        authentication = authentication.add(message.encoded());
-                        message = read_message::<W, _>(
-                            host,
-                            limits,
-                            hash,
-                            &[ReceivedMessageType::Certificate],
-                        )
-                        .await?;
-                    }
-                    let certificate =
-                        read_certificate(&mut message.encoded().clone(), CertificateFormat::X509)
-                            .map_err(|source| alert(ClientAlertError::Certificate { source }))?;
-                    if !certificate.certificate_request_context().is_empty() {
-                        return Err(alert(ClientAlertError::CertificateContext));
-                    }
-                    for entry in certificate.certificates().entries() {
-                        check_extensions::<V::Error, W>(
-                            entry.extensions().iter().map(BlockEntry::extension_type),
-                            &offered_extensions,
-                            None,
-                        )?;
-                    }
-                    let leaf = verifier
-                        .verify(&target, certificate.certificates().entries())
-                        .await
-                        .map_err(|source| alert(ClientAlertError::Verify { source }))?;
-                    let authentication = authentication.add(message.encoded());
+                        .map_err(|error| alert(error.into()))?;
                     let message = read_message::<W, _>(
                         host,
                         limits,
@@ -89,38 +69,30 @@ macro_rules! steps {
                         &[ReceivedMessageType::CertificateVerify],
                     )
                     .await?;
-                    let verify = read_certificate_verify(&mut message.encoded().clone()).map_err(
-                        |source| {
-                            alert(ClientAlertError::CertificateVerify {
-                                source: CertificateVerifyError::Read { source },
-                            })
-                        },
-                    )?;
-                    let scheme = verify.algorithm();
-                    if !offer
-                        .signature_schemes()
-                        .iter()
-                        .any(|offered| offered.algorithm() == scheme)
-                    {
-                        return Err(alert(ClientAlertError::UnofferedScheme { scheme }));
-                    }
-                    leaf.check_certificate_verify_scheme(scheme)
-                        .map_err(|source| alert(ClientAlertError::SchemeKey { source }))?;
-                    let authenticated = authentication
-                        .verify_certificate_verify(&message, leaf.key())
-                        .map_err(|source| alert(ClientAlertError::CertificateVerify { source }))?;
-                    (authenticated, ServerIdentity::Verified(leaf), requested)
-                }
-                Authentication::Resumed(authenticated) => {
-                    // invariant: the server authenticates with a PSK only when it
-                    // selected the offered one, which has a ticket.
-                    let ticket = ticket.as_ref().expect("the ticket of the selected PSK");
+                    let AuthenticatedServer {
+                        handshake,
+                        identity,
+                        certificate_requested,
+                    } = awaiting
+                        .certificate_verify(&message)
+                        .map_err(|error| alert(error.into()))?;
                     (
-                        authenticated,
-                        ServerIdentity::Resumed(ticket.ticket.identity.clone()),
+                        handshake,
+                        ServerIdentity::Verified(identity),
                         None,
+                        certificate_requested,
                     )
                 }
+                ServerAuthentication::Resumed {
+                    handshake,
+                    identity,
+                    authenticated_at,
+                } => (
+                    handshake,
+                    ServerIdentity::Resumed(identity),
+                    Some(authenticated_at),
+                    false,
+                ),
             };
 
             // The server's Finished.
@@ -142,20 +114,13 @@ macro_rules! steps {
                 &random,
                 one_rtt.receive.as_bytes(),
             );
-            key_log.log(
-                KeyLogLabel::ExporterSecret,
-                &random,
-                master.exporter_secret(),
-            );
+            master.log_exporter_secret(&key_log, &random);
             let exporter = master.exporter();
-            let (ticket_identity, authenticated_at) = match &identity {
-                ServerIdentity::Verified(key) => (key.clone(), clock.now()),
-                ServerIdentity::Resumed(key) => {
-                    // invariant: `ServerIdentity::Resumed` comes from `ticket`.
-                    let ticket = ticket.as_ref().expect("the ticket of the selected PSK");
-                    (key.clone(), ticket.ticket.authenticated_at)
-                }
+            let ticket_identity = match &identity {
+                ServerIdentity::Verified(key) | ServerIdentity::Resumed(key) => key.clone(),
             };
+            // A resumed connection keeps the time of the authentication.
+            let authenticated_at = resumed_at.unwrap_or_else(|| clock.now());
             let read = ServerFinishedRead {
                 secrets: one_rtt,
                 exporter,
@@ -172,7 +137,7 @@ macro_rules! steps {
                 store_scope,
                 ticket_identity,
                 authenticated_at,
-                requested,
+                certificate_requested,
                 master,
             };
             Ok((read, state))
@@ -193,12 +158,12 @@ macro_rules! steps {
                 store_scope,
                 ticket_identity,
                 authenticated_at,
-                requested,
+                certificate_requested,
                 mut master,
             } = state;
-            if let Some(context) = requested {
-                let certificate = Certificate::new(context, CertificateList::X509(Vec::new()))
-                    // invariant: a context read from a CertificateRequest fits.
+            if certificate_requested {
+                let certificate = Certificate::new(Bytes::new(), CertificateList::X509(Vec::new()))
+                    // invariant: an empty context and an empty list fit.
                     .expect("an empty Certificate");
                 let encoded = encode(certificate.encoded_len(), |sink| {
                     write_certificate(sink, &certificate)

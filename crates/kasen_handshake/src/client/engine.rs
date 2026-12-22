@@ -73,22 +73,17 @@
 use crate::{
     alert::CallsForAlert,
     cipher_suite::CipherSuite,
-    client::ticket::StoredTicket,
     crypto::TlsCrypto,
     engine::{CryptoInput, CryptoOutput, HandshakeError, ResumptionScope},
     extension::{OpaqueData, alpn::ProtocolName},
-    message::{MessageLimits, new_session_ticket::NewSessionTicket},
-    role::Client,
-    schedule::{
-        Exporter, HandshakeTrafficSecrets, OneRttTrafficSecrets, ResumptionPsk, ResumptionSecret,
-        ZeroRttSendTrafficSecret,
-    },
+    message::MessageLimits,
+    schedule::{Exporter, OneRttTrafficSecrets},
     verify::SubjectPublicKey,
 };
 use bytes::Bytes;
 use core::pin::Pin;
 use nitori_call::{LentAccess, ReceiverFamily, call, capability};
-use nitori_crypto::{AeadAlgorithm, NamedGroup, Secret};
+use nitori_crypto::NamedGroup;
 use nitori_io::{Read, Write};
 
 #[cfg(doc)]
@@ -105,6 +100,10 @@ mod handshake;
 #[cfg(test)]
 mod tests;
 
+pub use super::checks::{
+    client_hello::EarlyDataOffered, encrypted_extensions::EarlyDataOutcome,
+    server_hello::ServerHelloRead,
+};
 pub use alerts::ClientAlertError;
 pub use handshake::{
     ClientHandshake, ClientHandshakeCompletedState, ClientHelloWrittenState,
@@ -173,18 +172,6 @@ pub enum ServerIdentity {
     /// The server authenticated with the PSK of a ticket; the identity is
     /// the one the connection of the ticket verified.
     Resumed(SubjectPublicKey),
-}
-
-/// What became of the 0-RTT a client offered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum EarlyDataOutcome {
-    /// The client did not offer 0-RTT.
-    NotOffered,
-    /// The server accepted it.
-    Accepted,
-    /// The server rejected it: the connection resets what it sent in 0-RTT
-    /// (RFC 9001 §4.6.2).
-    Rejected,
 }
 
 /// Everything a client's handshake asks of the connection, on one family:
@@ -372,22 +359,6 @@ pub trait ClientHandshakeSteps: Sized {
 type StepError<E, W> =
     HandshakeError<<E as ClientHandshakeSteps>::AlertError, <W as ClientTransport>::Error>;
 
-/// What [`ClientHandshakeSteps::write_client_hello`] returns when the
-/// ClientHello offers 0-RTT: the secret to send 0-RTT with, and what the
-/// ticket remembers of the server.
-#[doc(alias = "ZeroRttSendTrafficSecret")]
-pub struct EarlyDataOffered {
-    /// The AEAD of the ticket's cipher suite.
-    pub aead: AeadAlgorithm,
-    /// The 0-RTT secret.
-    pub secret: ZeroRttSendTrafficSecret,
-    /// The server's transport parameters of the ticket's connection, which
-    /// 0-RTT keeps to (RFC 9000 §7.4.1).
-    pub transport_parameters: Bytes,
-    /// The application protocol of the ticket's connection.
-    pub application_protocol: Option<ProtocolName<Bytes>>,
-}
-
 /// What [`ClientHandshakeSteps::read_server_hello`] returns when the
 /// server sends a HelloRetryRequest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,17 +379,6 @@ pub enum ServerHelloReadOutcome<R, S> {
     HelloRetryRequest(HelloRetryRequestRead, R),
     /// The server sent a ServerHello with Handshake traffic secrets.
     ServerHello(ServerHelloRead, S),
-}
-
-/// What [`ClientHandshakeSteps::read_server_hello`] or
-/// [`ClientHandshakeSteps::read_retried_server_hello`] returns: the Handshake
-/// traffic secrets.
-#[doc(alias = "HandshakeTrafficSecrets")]
-pub struct ServerHelloRead {
-    /// The AEAD of the cipher suite, for every later secret.
-    pub aead: AeadAlgorithm,
-    /// The Handshake traffic secrets.
-    pub secrets: HandshakeTrafficSecrets,
 }
 
 /// What [`ClientHandshakeSteps::read_encrypted_extensions`] returns:
@@ -619,43 +579,4 @@ where
     W: ClientHandshakeCapability,
 {
     E::read_tickets(state, host).await
-}
-
-/// Builds a [`StoredTicket`] from the received ticket and connection state,
-/// copying byte slices out of the received message buffers.
-#[allow(clippy::too_many_arguments)]
-fn stored_ticket<B: TlsCrypto>(
-    received: &NewSessionTicket<Bytes>,
-    resumption: &ResumptionSecret<Client, B>,
-    suite: CipherSuite,
-    received_at: time::UtcDateTime,
-    authenticated_at: time::UtcDateTime,
-    early_data: bool,
-    selected_protocol: Option<&ProtocolName<Bytes>>,
-    peer_parameters: &Bytes,
-    identity: &SubjectPublicKey,
-) -> StoredTicket {
-    StoredTicket {
-        ticket: Bytes::copy_from_slice(received.ticket()),
-        psk: resumption.ticket_psk(received.ticket_nonce()),
-        suite,
-        ticket_age_add: received.ticket_age_add(),
-        lifetime: received.ticket_lifetime(),
-        received_at,
-        early_data,
-        application_protocol: selected_protocol.map(|protocol| {
-            // invariant: `protocol.name()` was already validated as a `ProtocolName`.
-            ProtocolName::new(Bytes::copy_from_slice(protocol.name()))
-                .expect("a valid protocol name")
-        }),
-        transport_parameters: Bytes::copy_from_slice(peer_parameters),
-        identity: identity.clone(),
-        authenticated_at,
-    }
-}
-
-/// A copy of a PSK, which the chain consumes.
-fn copy_psk(psk: &ResumptionPsk) -> ResumptionPsk {
-    // invariant: the bytes come from a `Secret`.
-    ResumptionPsk::new(Secret::new(psk.secret().as_bytes()).expect("a PSK fits a secret"))
 }

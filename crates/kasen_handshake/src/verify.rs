@@ -76,6 +76,10 @@ pub trait CertificateVerifier {
 
     /// Verifies `certificates`, the entries of the server's Certificate
     /// message, leaf first, for `target`: the public key of the leaf.
+    ///
+    /// The client's handshake does not itself refuse an empty Certificate, so
+    /// `certificates` may be empty and must then fail, with decode_error
+    /// (RFC 9846 §4.5.1.3).
     fn verify<'a>(
         &'a self,
         target: &'a ServerTarget,

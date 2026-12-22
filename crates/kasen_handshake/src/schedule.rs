@@ -332,9 +332,20 @@ impl<R: HandshakeRole, C: TlsCrypto + Clone> MainSecret<R, C> {
         self
     }
 
-    /// exporter_secret, for a key log.
-    pub(crate) fn exporter_secret(&self) -> &[u8] {
-        self.parts.exporter.as_bytes()
+    /// Records exporter_secret in `key_log`, under
+    /// [`KeyLogLabel::ExporterSecret`], for the connection of
+    /// `client_random`. The secret leaves the chain by no other way than
+    /// this and [`exporter`](Self::exporter).
+    pub fn log_exporter_secret(
+        &self,
+        key_log: &(impl KeyLog + ?Sized),
+        client_random: &HelloRandom,
+    ) {
+        key_log.log(
+            KeyLogLabel::ExporterSecret,
+            client_random,
+            self.parts.exporter.as_bytes(),
+        );
     }
 
     /// The exporter of the connection, with a copy of
@@ -379,19 +390,6 @@ impl<C: TlsCrypto + Clone> MainSecret<Server, C> {
             KeyLogLabel::ClientTrafficSecret0,
             client_random,
             self.withheld.as_bytes(),
-        );
-    }
-
-    /// Gives `key_log` the exporter_secret.
-    pub fn log_exporter_secret<K: KeyLog + ?Sized>(
-        &self,
-        key_log: &K,
-        client_random: &HelloRandom,
-    ) {
-        key_log.log(
-            KeyLogLabel::ExporterSecret,
-            client_random,
-            self.exporter_secret(),
         );
     }
 

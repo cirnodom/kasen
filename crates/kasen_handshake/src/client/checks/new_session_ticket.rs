@@ -1,0 +1,145 @@
+//! The messages after the handshake: a NewSessionTicket, and the
+//! CertificateRequest QUIC forbids.
+
+use crate::{
+    alert::AlertDescription,
+    cipher_suite::CipherSuite,
+    client::ticket::StoredTicket,
+    crypto::TlsCrypto,
+    engine::{MaxEarlyDataSizeError, ProtocolViolationError},
+    extension::alpn::ProtocolName,
+    message::{
+        HandshakeMessage, HandshakeType,
+        new_session_ticket::{
+            NewSessionTicket, NewSessionTicketExtension,
+            codec::{ReadNewSessionTicketError, read_new_session_ticket},
+        },
+    },
+    role::Client,
+    schedule::ResumptionSecret,
+    verify::SubjectPublicKey,
+};
+use bytes::Bytes;
+use snafu::{ResultExt, Snafu};
+use time::UtcDateTime;
+
+use super::client_hello::owned_protocol;
+
+/// A message after the handshake ends the connection.
+#[derive(Debug, Snafu)]
+#[snafu(module(post_handshake_error), visibility(pub(crate)))]
+pub enum CheckPostHandshakeMessageError {
+    /// The message is not a NewSessionTicket.
+    #[snafu(display("NewSessionTicket read failed"))]
+    Read {
+        /// The failure.
+        source: ReadNewSessionTicketError,
+    },
+    /// The server broke a rule of QUIC for TLS, which is a
+    /// PROTOCOL_VIOLATION and no TLS alert: a CertificateRequest, which asks
+    /// for post-handshake client authentication (RFC 9001 §4.4), or a ticket
+    /// that allows 0-RTT with another max_early_data_size than 0xffffffff
+    /// (RFC 9001 §4.6.1).
+    #[snafu(display("QUIC rule for TLS broken after the handshake"))]
+    Violation {
+        /// The rule.
+        source: ProtocolViolationError,
+    },
+}
+
+impl CheckPostHandshakeMessageError {
+    /// The alert the failure calls for, `None` for a violation of QUIC's
+    /// rules for TLS.
+    pub fn alert(&self) -> Option<AlertDescription> {
+        match self {
+            Self::Read { source } => Some(source.alert()),
+            Self::Violation { .. } => None,
+        }
+    }
+}
+
+/// A NewSessionTicket a client may keep.
+pub struct CheckedNewSessionTicket {
+    ticket: NewSessionTicket<Bytes>,
+    early_data: bool,
+}
+
+/// What a stored ticket keeps of the connection it came from.
+pub struct TicketOrigin {
+    /// The cipher suite of the connection.
+    pub suite: CipherSuite,
+    /// The application protocol of the connection.
+    pub application_protocol: Option<ProtocolName<Bytes>>,
+    /// The server's transport parameters.
+    pub transport_parameters: Bytes,
+    /// The key the server authenticated with.
+    pub identity: SubjectPublicKey,
+    /// When the server last authenticated with a certificate.
+    pub authenticated_at: UtcDateTime,
+}
+
+/// Checks a message the server sends after the handshake. `Ok(None)` is a
+/// ticket with a ticket_lifetime of zero, which is discarded at once
+/// (RFC 9846 §4.7.1).
+///
+/// # Errors
+///
+/// [`CheckPostHandshakeMessageError`].
+pub fn check_post_handshake_message(
+    message: &HandshakeMessage,
+) -> Result<Option<CheckedNewSessionTicket>, CheckPostHandshakeMessageError> {
+    use post_handshake_error::*;
+    if message.handshake_type() == HandshakeType::CERTIFICATE_REQUEST {
+        return Err(ProtocolViolationError::PostHandshakeCertificateRequest)
+            .context(ViolationSnafu);
+    }
+    let ticket = read_new_session_ticket(&mut message.encoded().clone()).context(ReadSnafu)?;
+    let early_data = match ticket
+        .extensions()
+        .iter()
+        .find_map(|extension| match extension {
+            NewSessionTicketExtension::EarlyData(size) => Some(*size),
+            NewSessionTicketExtension::Unknown(_) => None,
+        }) {
+        Some(size) => {
+            MaxEarlyDataSizeError::check(size)
+                .map_err(ProtocolViolationError::from)
+                .context(ViolationSnafu)?;
+            true
+        }
+        None => false,
+    };
+    if ticket.ticket_lifetime().seconds() == 0 {
+        return Ok(None);
+    }
+    Ok(Some(CheckedNewSessionTicket { ticket, early_data }))
+}
+
+impl CheckedNewSessionTicket {
+    /// The ticket to store, received at `received_at`, with its PSK from
+    /// `resumption`; its byte strings are copied out of the message.
+    pub fn stored_ticket<C: TlsCrypto>(
+        &self,
+        resumption: &ResumptionSecret<Client, C>,
+        origin: &TicketOrigin,
+        received_at: UtcDateTime,
+    ) -> StoredTicket {
+        let received = &self.ticket;
+        StoredTicket {
+            ticket: Bytes::copy_from_slice(received.ticket()),
+            psk: resumption.ticket_psk(received.ticket_nonce()),
+            suite: origin.suite,
+            ticket_age_add: received.ticket_age_add(),
+            lifetime: received.ticket_lifetime(),
+            received_at,
+            early_data: self.early_data,
+            application_protocol: origin
+                .application_protocol
+                .as_ref()
+                .map(|protocol| owned_protocol(protocol.name())),
+            transport_parameters: Bytes::copy_from_slice(&origin.transport_parameters),
+            identity: origin.identity.clone(),
+            authenticated_at: origin.authenticated_at,
+        }
+    }
+}

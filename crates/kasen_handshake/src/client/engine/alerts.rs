@@ -1,7 +1,23 @@
 use crate::{
     alert::{AlertDescription, CallsForAlert},
     cipher_suite::CipherSuite,
-    client::offering::InvalidOfferError,
+    client::{
+        checks::{
+            UnsolicitedExtensionError,
+            certificate::{
+                CheckCertificateRequestError, ServerSignatureError, VerifyServerCertificateError,
+            },
+            client_hello::ClientHelloError,
+            encrypted_extensions::CheckEncryptedExtensionsError,
+            new_session_ticket::CheckPostHandshakeMessageError,
+            server_hello::{
+                CheckReplyError, CheckRetriedServerHelloError, HelloFieldError, RetryRequestError,
+                ServerHelloError, key_exchange_alert,
+            },
+        },
+        offering::InvalidOfferError,
+    },
+    engine::HandshakeError,
     extension::{ExtensionType, pre_shared_key::InvalidOfferedPsksError},
     message::{
         certificate::codec::ReadCertificateError,
@@ -262,36 +278,48 @@ impl<V: CallsForAlert> CallsForAlert for ClientAlertError<V> {
         match self {
             Self::Message { source } => source.alert(),
             Self::ServerHello { source } => source.alert(),
-            Self::SecondRetry => AlertDescription::UNEXPECTED_MESSAGE,
-            Self::Version { version: None } => AlertDescription::PROTOCOL_VERSION,
-            Self::Version { version: Some(_) }
-            | Self::SessionIdEcho
-            | Self::UnofferedSuite { .. }
-            | Self::RetrySuite { .. }
-            | Self::RetryGroup { .. }
-            | Self::RetryWithoutChange
-            | Self::MissingServerShare
-            | Self::UnsharedGroup { .. }
-            | Self::PskHash
-            | Self::UnofferedProtocol
-            | Self::EarlyDataWithoutPsk
-            | Self::EarlyDataCipherSuite { .. }
-            | Self::EarlyDataApplicationProtocol
-            | Self::UnofferedScheme { .. }
-            | Self::CertificateRequestContext
-            | Self::CertificateContext => AlertDescription::ILLEGAL_PARAMETER,
-            Self::KeyExchange { source } => match source {
-                CompleteError::InvalidPeerShare { .. } => AlertDescription::ILLEGAL_PARAMETER,
-                CompleteError::Decapsulation { .. } => AlertDescription::INTERNAL_ERROR,
-            },
+            Self::SecondRetry => CheckRetriedServerHelloError::SecondRetry.alert(),
+            &Self::Version { version } => HelloFieldError::Version { version }.alert(),
+            Self::SessionIdEcho => HelloFieldError::SessionIdEcho.alert(),
+            &Self::UnofferedSuite { suite } => HelloFieldError::UnofferedSuite { suite }.alert(),
+            &Self::RetrySuite { suite } => {
+                CheckRetriedServerHelloError::RetrySuite { suite }.alert()
+            }
+            &Self::RetryGroup { group } => RetryRequestError::RetryGroup { group }.alert(),
+            Self::RetryWithoutChange => RetryRequestError::RetryWithoutChange.alert(),
+            Self::MissingServerShare => ServerHelloError::MissingServerShare.alert(),
+            &Self::UnsharedGroup { group } => ServerHelloError::UnsharedGroup { group }.alert(),
+            Self::PskHash => ServerHelloError::PskHash.alert(),
+            Self::KeyExchange { source } => key_exchange_alert(source),
             Self::Psk { source } => source.alert(),
             Self::EncryptedExtensions { source } => source.alert(),
-            Self::MissingTransportParameters => AlertDescription::MISSING_EXTENSION,
-            Self::NoApplicationProtocol => AlertDescription::NO_APPLICATION_PROTOCOL,
-            Self::Unsolicited { .. } => AlertDescription::UNSUPPORTED_EXTENSION,
+            Self::MissingTransportParameters => {
+                CheckEncryptedExtensionsError::MissingTransportParameters.alert()
+            }
+            Self::NoApplicationProtocol => {
+                CheckEncryptedExtensionsError::NoApplicationProtocol.alert()
+            }
+            Self::UnofferedProtocol => CheckEncryptedExtensionsError::UnofferedProtocol.alert(),
+            Self::EarlyDataWithoutPsk => CheckEncryptedExtensionsError::EarlyDataWithoutPsk.alert(),
+            &Self::EarlyDataCipherSuite { suite } => {
+                CheckEncryptedExtensionsError::EarlyDataCipherSuite { suite }.alert()
+            }
+            Self::EarlyDataApplicationProtocol => {
+                CheckEncryptedExtensionsError::EarlyDataApplicationProtocol.alert()
+            }
+            &Self::Unsolicited { extension } => UnsolicitedExtensionError::new(extension).alert(),
             Self::CertificateRequest { source } => source.alert(),
+            Self::CertificateRequestContext => {
+                CheckCertificateRequestError::CertificateRequestContext.alert()
+            }
             Self::Certificate { source } => source.alert(),
+            Self::CertificateContext => {
+                VerifyServerCertificateError::<V>::CertificateRequestContext.alert()
+            }
             Self::Verify { source } => source.alert(),
+            &Self::UnofferedScheme { scheme } => {
+                ServerSignatureError::UnofferedScheme { scheme }.alert()
+            }
             Self::SchemeKey { source } => source.alert(),
             Self::CertificateVerify { source } => source.alert(),
             Self::Finished { source } => source.alert(),
@@ -305,5 +333,246 @@ impl<V: CallsForAlert> CallsForAlert for ClientAlertError<V> {
             | Self::ClientHello { .. }
             | Self::OutputStopped { .. } => AlertDescription::INTERNAL_ERROR,
         }
+    }
+}
+
+/// Each check's failure as the variant of the same rule.
+macro_rules! convert {
+    ($from:ty { $($pattern:pat => $value:expr,)* }) => {
+        impl<V> From<$from> for ClientAlertError<V> {
+            fn from(error: $from) -> Self {
+                match error {
+                    $($pattern => $value,)*
+                }
+            }
+        }
+    };
+}
+
+convert!(ClientHelloError {
+    ClientHelloError::KeyGeneration { source } => Self::KeyGeneration { source },
+    ClientHelloError::Random { source } => Self::Random { source },
+    ClientHelloError::OfferList { source } => Self::OfferList { source },
+    ClientHelloError::TicketIdentity { source } => Self::TicketIdentity { source },
+    ClientHelloError::OfferedPsks { source } => Self::OfferedPsks { source },
+    ClientHelloError::ClientHello { source } => Self::ClientHello { source },
+});
+
+convert!(UnsolicitedExtensionError {
+    error => Self::Unsolicited { extension: error.extension() },
+});
+
+convert!(HelloFieldError {
+    HelloFieldError::Version { version } => Self::Version { version },
+    HelloFieldError::Unsolicited { source } => source.into(),
+    HelloFieldError::SessionIdEcho => Self::SessionIdEcho,
+    HelloFieldError::UnofferedSuite { suite } => Self::UnofferedSuite { suite },
+});
+
+convert!(RetryRequestError {
+    RetryRequestError::Field { source } => source.into(),
+    RetryRequestError::RetryGroup { group } => Self::RetryGroup { group },
+    RetryRequestError::RetryWithoutChange => Self::RetryWithoutChange,
+});
+
+convert!(ServerHelloError {
+    ServerHelloError::Field { source } => source.into(),
+    ServerHelloError::MissingServerShare => Self::MissingServerShare,
+    ServerHelloError::UnsharedGroup { group } => Self::UnsharedGroup { group },
+    ServerHelloError::KeyExchange { source } => Self::KeyExchange { source },
+    ServerHelloError::Psk { source } => Self::Psk { source },
+    ServerHelloError::PskHash => Self::PskHash,
+});
+
+convert!(CheckReplyError {
+    CheckReplyError::Read { source } => Self::ServerHello { source },
+    CheckReplyError::ServerHello { source } => source.into(),
+    CheckReplyError::HelloRetryRequest { source } => source.into(),
+});
+
+convert!(CheckRetriedServerHelloError {
+    CheckRetriedServerHelloError::Read { source } => Self::ServerHello { source },
+    CheckRetriedServerHelloError::SecondRetry => Self::SecondRetry,
+    CheckRetriedServerHelloError::RetrySuite { suite } => Self::RetrySuite { suite },
+    CheckRetriedServerHelloError::ServerHello { source } => source.into(),
+});
+
+convert!(CheckEncryptedExtensionsError {
+    CheckEncryptedExtensionsError::Read { source } => Self::EncryptedExtensions { source },
+    CheckEncryptedExtensionsError::Unsolicited { source } => source.into(),
+    CheckEncryptedExtensionsError::MissingTransportParameters => Self::MissingTransportParameters,
+    CheckEncryptedExtensionsError::NoApplicationProtocol => Self::NoApplicationProtocol,
+    CheckEncryptedExtensionsError::UnofferedProtocol => Self::UnofferedProtocol,
+    CheckEncryptedExtensionsError::EarlyDataWithoutPsk => Self::EarlyDataWithoutPsk,
+    CheckEncryptedExtensionsError::EarlyDataCipherSuite { suite } => {
+        Self::EarlyDataCipherSuite { suite }
+    },
+    CheckEncryptedExtensionsError::EarlyDataApplicationProtocol => {
+        Self::EarlyDataApplicationProtocol
+    },
+});
+
+convert!(CheckCertificateRequestError {
+    CheckCertificateRequestError::Read { source } => Self::CertificateRequest { source },
+    CheckCertificateRequestError::CertificateRequestContext => Self::CertificateRequestContext,
+});
+
+impl<V> From<VerifyServerCertificateError<V>> for ClientAlertError<V> {
+    fn from(error: VerifyServerCertificateError<V>) -> Self {
+        match error {
+            VerifyServerCertificateError::Read { source } => Self::Certificate { source },
+            VerifyServerCertificateError::CertificateRequestContext => Self::CertificateContext,
+            VerifyServerCertificateError::Unsolicited { source } => source.into(),
+            VerifyServerCertificateError::Verify { source } => Self::Verify { source },
+        }
+    }
+}
+
+convert!(ServerSignatureError {
+    ServerSignatureError::UnofferedScheme { scheme } => Self::UnofferedScheme { scheme },
+    ServerSignatureError::SchemeKey { source } => Self::SchemeKey { source },
+    ServerSignatureError::CertificateVerify { source } => Self::CertificateVerify { source },
+});
+
+impl<V, E> From<CheckPostHandshakeMessageError> for HandshakeError<ClientAlertError<V>, E> {
+    fn from(error: CheckPostHandshakeMessageError) -> Self {
+        match error {
+            CheckPostHandshakeMessageError::Read { source } => Self::Alert {
+                source: ClientAlertError::NewSessionTicket { source },
+            },
+            CheckPostHandshakeMessageError::Violation { source } => {
+                Self::ProtocolViolation { source }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod check_alert_tests {
+    use super::*;
+    use nitori_crypto::NamedGroup;
+
+    /// The alert of a check's failure, from the check's own error and from
+    /// the handshake's error it converts into.
+    fn assert_alert<F>(error: F, own: fn(&F) -> AlertDescription, expected: AlertDescription)
+    where
+        ClientAlertError<!>: From<F>,
+    {
+        assert_eq!(own(&error), expected);
+        assert_eq!(ClientAlertError::<!>::from(error).alert(), expected);
+    }
+
+    /// Every failure a check decides by itself, with the alert it calls for;
+    /// the failures that wrap a source have the source's.
+    #[test]
+    fn each_failure_of_a_check_calls_for_its_alert() {
+        use AlertDescription as A;
+        let extension = ExtensionType::EARLY_DATA;
+        let unsolicited = UnsolicitedExtensionError::new(extension);
+        let group = NamedGroup::X25519;
+        let suite = CipherSuite::TLS_AES_128_GCM_SHA256;
+
+        assert_alert(unsolicited, |e| e.alert(), A::UNSUPPORTED_EXTENSION);
+        for (version, alert) in [
+            (None, A::PROTOCOL_VERSION),
+            (Some(ProtocolVersion::TLS_1_2), A::ILLEGAL_PARAMETER),
+        ] {
+            assert_alert(HelloFieldError::Version { version }, |e| e.alert(), alert);
+        }
+        assert_alert(
+            HelloFieldError::Unsolicited {
+                source: unsolicited,
+            },
+            HelloFieldError::alert,
+            A::UNSUPPORTED_EXTENSION,
+        );
+        for error in [
+            HelloFieldError::SessionIdEcho,
+            HelloFieldError::UnofferedSuite { suite },
+        ] {
+            assert_alert(error, HelloFieldError::alert, A::ILLEGAL_PARAMETER);
+        }
+        for error in [
+            RetryRequestError::RetryGroup { group },
+            RetryRequestError::RetryWithoutChange,
+        ] {
+            assert_alert(error, RetryRequestError::alert, A::ILLEGAL_PARAMETER);
+        }
+        for error in [
+            ServerHelloError::MissingServerShare,
+            ServerHelloError::UnsharedGroup { group },
+            ServerHelloError::PskHash,
+        ] {
+            assert_alert(error, ServerHelloError::alert, A::ILLEGAL_PARAMETER);
+        }
+        assert_alert(
+            CheckRetriedServerHelloError::SecondRetry,
+            CheckRetriedServerHelloError::alert,
+            A::UNEXPECTED_MESSAGE,
+        );
+        assert_alert(
+            CheckRetriedServerHelloError::RetrySuite { suite },
+            CheckRetriedServerHelloError::alert,
+            A::ILLEGAL_PARAMETER,
+        );
+        for (error, alert) in [
+            (
+                CheckEncryptedExtensionsError::Unsolicited {
+                    source: unsolicited,
+                },
+                A::UNSUPPORTED_EXTENSION,
+            ),
+            (
+                CheckEncryptedExtensionsError::MissingTransportParameters,
+                A::MISSING_EXTENSION,
+            ),
+            (
+                CheckEncryptedExtensionsError::NoApplicationProtocol,
+                A::NO_APPLICATION_PROTOCOL,
+            ),
+            (
+                CheckEncryptedExtensionsError::UnofferedProtocol,
+                A::ILLEGAL_PARAMETER,
+            ),
+            (
+                CheckEncryptedExtensionsError::EarlyDataWithoutPsk,
+                A::ILLEGAL_PARAMETER,
+            ),
+            (
+                CheckEncryptedExtensionsError::EarlyDataCipherSuite { suite },
+                A::ILLEGAL_PARAMETER,
+            ),
+            (
+                CheckEncryptedExtensionsError::EarlyDataApplicationProtocol,
+                A::ILLEGAL_PARAMETER,
+            ),
+        ] {
+            assert_alert(error, CheckEncryptedExtensionsError::alert, alert);
+        }
+        assert_alert(
+            CheckCertificateRequestError::CertificateRequestContext,
+            CheckCertificateRequestError::alert,
+            A::ILLEGAL_PARAMETER,
+        );
+        // The verifier's failure is never made here, so `!` stands for it.
+        assert_alert(
+            VerifyServerCertificateError::<!>::CertificateRequestContext,
+            VerifyServerCertificateError::alert,
+            A::ILLEGAL_PARAMETER,
+        );
+        assert_alert(
+            VerifyServerCertificateError::<!>::Unsolicited {
+                source: unsolicited,
+            },
+            VerifyServerCertificateError::alert,
+            A::UNSUPPORTED_EXTENSION,
+        );
+        assert_alert(
+            ServerSignatureError::UnofferedScheme {
+                scheme: SignatureScheme::ED25519,
+            },
+            ServerSignatureError::alert,
+            A::ILLEGAL_PARAMETER,
+        );
     }
 }

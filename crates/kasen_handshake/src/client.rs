@@ -18,6 +18,7 @@ use alloc::{borrow::ToOwned, string::String};
 use rustls_pki_types::DnsName;
 use snafu::Snafu;
 
+pub mod checks;
 pub mod engine;
 pub mod identity;
 pub mod offering;

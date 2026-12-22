@@ -1,0 +1,415 @@
+//! The client checks on their own, against server messages written by hand:
+//! the replies that no server of this crate sends, and what a handshake run
+//! does not show (a ticket store that expires tickets hides a kept ticket of
+//! lifetime zero).
+#![feature(impl_trait_in_assoc_type, yield_expr)]
+
+mod common;
+
+use bytes::Bytes;
+use common::{now, pki::leaf_key};
+use kasen_handshake::{
+    cipher_suite::{CipherSuite, SupportedSuite},
+    client::{
+        ServerTarget,
+        checks::{
+            certificate::{AwaitingServerCertificateVerify, ServerSignatureError},
+            client_hello::{ClientHelloInput, ClientHelloToSend, client_hello},
+            encrypted_extensions::{
+                CheckEncryptedExtensionsError as EeError, ServerAuthentication,
+            },
+            new_session_ticket::check_post_handshake_message,
+            server_hello::{
+                AcceptedServerHello, CheckReplyError, CheckRetriedServerHelloError as RetriedError,
+                HelloFieldError, RetryRequestError, SentRetryClientHello, ServerHelloError,
+                ServerReply,
+            },
+        },
+        offering::{Offer, VerifierSupport},
+        ticket::StoredTicket,
+    },
+    clock::ManualClock,
+    extension::{
+        ExtensionType, OpaqueData,
+        alpn::{ProtocolName, ProtocolNameList},
+    },
+    message::{
+        HandshakeMessage, MessageLimits,
+        certificate::CertificateEntry,
+        codec::ReadHandshakeMessageHostExt as _,
+        new_session_ticket::{
+            NewSessionTicket, TicketLifetime, TicketNonce, codec::write_new_session_ticket,
+        },
+    },
+    schedule::{CertificateVerifyError, ResumptionPsk},
+    verify::{CertificateVerifier, SubjectPublicKey},
+};
+use nitori_crypto::{KeyExchange as _, NamedGroup, Secret, SignatureScheme, SignatureVerify as _};
+use nitori_crypto_aws_lc::AwsLcBackend;
+use nitori_sync::MutexSynchronization;
+
+#[test]
+fn a_ticket_of_lifetime_zero_is_discarded() {
+    for (lifetime, kept) in [(0, false), (1, true)] {
+        let ticket = NewSessionTicket::new(
+            TicketLifetime::new(lifetime).unwrap(),
+            0,
+            TicketNonce::new(Bytes::from_static(b"nonce")).unwrap(),
+            Bytes::from_static(b"ticket"),
+            Vec::new(),
+        )
+        .unwrap();
+        let mut encoded = Vec::new();
+        write_new_session_ticket(&mut encoded, &ticket);
+        let message = encoded
+            .as_slice()
+            .sync_read_handshake_message_unpin(MessageLimits::default(), None)
+            .unwrap();
+        assert_eq!(
+            check_post_handshake_message(&message).unwrap().is_some(),
+            kept
+        );
+    }
+}
+
+fn protocol(name: &'static [u8]) -> ProtocolName<Bytes> {
+    ProtocolName::new(Bytes::from_static(name)).unwrap()
+}
+
+const AES_128: u16 = 0x1301;
+const AES_256: u16 = 0x1302;
+const CHACHA20: u16 = 0x1303;
+const SECP256R1: u16 = 0x0017;
+const X25519: u16 = 0x001d;
+
+const RETRY_RANDOM: [u8; 32] = [
+    0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+    0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+];
+
+fn message(kind: u8, body: &[u8]) -> HandshakeMessage {
+    let mut encoded = vec![kind];
+    encoded.extend(&(body.len() as u32).to_be_bytes()[1..]);
+    encoded.extend(body);
+    encoded
+        .as_slice()
+        .sync_read_handshake_message_unpin(MessageLimits::default(), None)
+        .unwrap()
+}
+
+fn block(extensions: &[(u16, &[u8])]) -> Vec<u8> {
+    let mut block = Vec::new();
+    for (kind, data) in extensions {
+        block.extend(kind.to_be_bytes());
+        block.extend((data.len() as u16).to_be_bytes());
+        block.extend(*data);
+    }
+    let mut encoded = (block.len() as u16).to_be_bytes().to_vec();
+    encoded.extend(block);
+    encoded
+}
+
+fn server_hello(
+    random: [u8; 32],
+    echo: &[u8],
+    suite: u16,
+    extensions: &[(u16, &[u8])],
+) -> HandshakeMessage {
+    let mut body = vec![3, 3];
+    body.extend(random);
+    body.push(echo.len() as u8);
+    body.extend(echo);
+    body.extend(suite.to_be_bytes());
+    body.push(0);
+    body.extend(block(extensions));
+    message(2, &body)
+}
+
+/// A ServerHello with the X25519 base point as its share, selecting the
+/// first PSK when `psk`.
+fn hello(suite: u16, psk: bool) -> HandshakeMessage {
+    let mut share = vec![0, 0x1d, 0, 32, 9];
+    share.resize(36, 0);
+    let mut extensions: Vec<(u16, &[u8])> = vec![(43, &[3, 4]), (51, &share)];
+    if psk {
+        extensions.push((41, &[0, 0]));
+    }
+    server_hello([1; 32], &[], suite, &extensions)
+}
+
+/// A HelloRetryRequest asking for `group`, with a cookie when `cookie`.
+fn retry(suite: u16, group: Option<u16>, cookie: bool) -> HandshakeMessage {
+    let group = group.map(u16::to_be_bytes);
+    let mut extensions: Vec<(u16, &[u8])> = vec![(43, &[3, 4])];
+    if let Some(group) = &group {
+        extensions.push((51, group));
+    }
+    if cookie {
+        extensions.push((44, &[0, 1, 7]));
+    }
+    server_hello(RETRY_RANDOM, &[], suite, &extensions)
+}
+
+fn encrypted_extensions(extensions: &[(u16, &[u8])]) -> HandshakeMessage {
+    message(8, &block(extensions))
+}
+
+const TRANSPORT_PARAMETERS: (u16, &[u8]) = (57, &[]);
+const H3: (u16, &[u8]) = (16, &[0, 3, 2, b'h', b'3']);
+const H9: (u16, &[u8]) = (16, &[0, 3, 2, b'h', b'9']);
+const EARLY_DATA: (u16, &[u8]) = (42, &[]);
+
+/// A first ClientHello offering three suites, an X25519 share and `offered`,
+/// with a 0-RTT ticket of AES-128 and `h3` when `ticket`.
+fn sent(ticket: bool, offered: &'static [u8], early_data: bool) -> ClientHelloToSend<AwsLcBackend> {
+    let backend = AwsLcBackend;
+    let group = |group| backend.named_group(group).unwrap();
+    let suites = [
+        CipherSuite::TLS_AES_128_GCM_SHA256,
+        CipherSuite::TLS_AES_256_GCM_SHA384,
+        CipherSuite::TLS_CHACHA20_POLY1305_SHA256,
+    ];
+    let offer = Offer::new(
+        suites
+            .map(|suite| SupportedSuite::new(&backend, suite).unwrap())
+            .to_vec(),
+        vec![group(NamedGroup::X25519), group(NamedGroup::SECP256R1)],
+        vec![group(NamedGroup::X25519)],
+        vec![backend.signature_scheme(SignatureScheme::ED25519).unwrap()],
+        false,
+    )
+    .unwrap();
+    let ticket = ticket.then(|| StoredTicket {
+        ticket: Bytes::from_static(b"ticket"),
+        psk: ResumptionPsk::new(Secret::new(&[7; 32]).unwrap()),
+        suite: CipherSuite::TLS_AES_128_GCM_SHA256,
+        ticket_age_add: 0,
+        lifetime: TicketLifetime::new(600).unwrap(),
+        received_at: now(),
+        early_data: true,
+        application_protocol: Some(protocol(b"h3")),
+        transport_parameters: Bytes::new(),
+        identity: leaf_key(),
+        authenticated_at: now(),
+    });
+    client_hello(
+        backend,
+        ClientHelloInput {
+            target: ServerTarget::from_host_name("example.com").unwrap(),
+            offer,
+            transport_parameters: OpaqueData::new(Bytes::new()).unwrap(),
+            application_protocols: Some(ProtocolNameList::new(vec![protocol(offered)]).unwrap()),
+            ticket,
+            early_data,
+        },
+        &ManualClock::<MutexSynchronization>::new(now()),
+    )
+    .unwrap()
+}
+
+/// RFC 9846 §4.3.10: 0-RTT goes with the ticket's application protocol, so
+/// the hello must offer it again; and only when the caller asks.
+#[test]
+fn early_data_needs_the_protocol_of_the_ticket_and_the_caller() {
+    assert!(sent(true, b"h3", true).early_data.is_some());
+    assert!(sent(true, b"hq", true).early_data.is_none());
+    assert!(sent(true, b"h3", false).early_data.is_none());
+}
+
+fn reply_error(ticket: bool, reply: HandshakeMessage) -> CheckReplyError {
+    let sent = sent(ticket, b"h3", true).sent;
+    sent.check_reply(&reply).err().unwrap()
+}
+
+#[test]
+fn a_server_hello_that_does_not_fit_the_offer_is_refused() {
+    use CheckReplyError::ServerHello;
+    use ServerHelloError::Field;
+    let version = server_hello([1; 32], &[], AES_128, &[(43, &[3, 3])]);
+    assert!(matches!(
+        reply_error(false, version),
+        ServerHello {
+            source: Field {
+                source: HelloFieldError::Version { .. }
+            }
+        }
+    ));
+    let echo = server_hello([1; 32], &[7], AES_128, &[(43, &[3, 4])]);
+    assert!(matches!(
+        reply_error(false, echo),
+        ServerHello {
+            source: Field {
+                source: HelloFieldError::SessionIdEcho
+            }
+        }
+    ));
+    // The PSK is of SHA-256.
+    assert!(matches!(
+        reply_error(true, hello(AES_256, true)),
+        ServerHello {
+            source: ServerHelloError::PskHash
+        }
+    ));
+}
+
+#[test]
+fn a_retry_request_that_changes_nothing_it_may_is_refused() {
+    use CheckReplyError::HelloRetryRequest;
+    assert!(matches!(
+        reply_error(false, retry(AES_128, None, false)),
+        HelloRetryRequest {
+            source: RetryRequestError::RetryWithoutChange
+        }
+    ));
+    assert!(matches!(
+        reply_error(false, retry(AES_128, Some(X25519), false)),
+        HelloRetryRequest {
+            source: RetryRequestError::RetryGroup { .. }
+        }
+    ));
+}
+
+/// The second hello after a request of `suite` that carries a cookie only.
+fn retried(suite: u16) -> SentRetryClientHello<AwsLcBackend> {
+    let first = sent(true, b"h3", true).sent;
+    let Ok(ServerReply::HelloRetryRequest(checked)) = first.check_reply(&retry(suite, None, true))
+    else {
+        panic!("a HelloRetryRequest");
+    };
+    checked
+        .client_hello(&ManualClock::<MutexSynchronization>::new(now()))
+        .unwrap()
+        .sent
+}
+
+#[test]
+fn the_reply_after_a_retry_keeps_to_the_retry() {
+    let sent = retried(AES_128);
+    assert!(!sent.offered().has_extension(ExtensionType::EARLY_DATA));
+    assert!(sent.check_server_hello(&hello(AES_128, false)).is_ok());
+
+    let again = retry(AES_128, Some(SECP256R1), false);
+    assert!(matches!(
+        retried(AES_128).check_server_hello(&again),
+        Err(RetriedError::SecondRetry)
+    ));
+    assert!(matches!(
+        retried(AES_128).check_server_hello(&hello(CHACHA20, false)),
+        Err(RetriedError::RetrySuite { .. })
+    ));
+}
+
+/// The error of EncryptedExtensions after a ServerHello of `suite` to a
+/// hello with a 0-RTT ticket when `ticket`.
+fn extensions_error(
+    ticket: bool,
+    suite: u16,
+    psk: bool,
+    extensions: &[(u16, &[u8])],
+) -> Option<EeError> {
+    let first = sent(ticket, b"h3", true).sent;
+    let Ok(ServerReply::ServerHello(AcceptedServerHello { checked, .. })) =
+        first.check_reply(&hello(suite, psk))
+    else {
+        panic!("a ServerHello");
+    };
+    checked
+        .check_encrypted_extensions(&encrypted_extensions(extensions))
+        .err()
+}
+
+#[test]
+fn encrypted_extensions_that_do_not_fit_are_refused() {
+    let error = |extensions| extensions_error(false, AES_128, false, extensions);
+    assert!(error(&[TRANSPORT_PARAMETERS, H3]).is_none());
+    assert!(matches!(
+        error(&[H3]),
+        Some(EeError::MissingTransportParameters)
+    ));
+    assert!(matches!(
+        error(&[TRANSPORT_PARAMETERS]),
+        Some(EeError::NoApplicationProtocol)
+    ));
+    assert!(matches!(
+        error(&[TRANSPORT_PARAMETERS, H9]),
+        Some(EeError::UnofferedProtocol)
+    ));
+
+    let early = [TRANSPORT_PARAMETERS, H3, EARLY_DATA];
+    assert!(extensions_error(true, AES_128, true, &early).is_none());
+    assert!(matches!(
+        extensions_error(true, AES_128, false, &early),
+        Some(EeError::EarlyDataWithoutPsk)
+    ));
+    assert!(matches!(
+        extensions_error(true, CHACHA20, true, &early),
+        Some(EeError::EarlyDataCipherSuite { .. })
+    ));
+}
+
+/// Accepts any chain as the holder of the leaf key.
+struct AcceptLeaf;
+
+impl CertificateVerifier for AcceptLeaf {
+    type Error = !;
+    type Verifying<'a> = core::future::Ready<Result<SubjectPublicKey, !>>;
+
+    fn support(&self) -> VerifierSupport {
+        VerifierSupport::new(Vec::new(), false)
+    }
+
+    fn verify<'a>(
+        &'a self,
+        _: &'a ServerTarget,
+        _: &'a [CertificateEntry<Bytes>],
+    ) -> Self::Verifying<'a> {
+        core::future::ready(Ok(leaf_key()))
+    }
+}
+
+/// The certificate branch of a hello offering Ed25519, after its
+/// Certificate.
+fn certificate_verified() -> AwaitingServerCertificateVerify<AwsLcBackend> {
+    let first = sent(false, b"h3", false).sent;
+    let Ok(ServerReply::ServerHello(AcceptedServerHello { checked, .. })) =
+        first.check_reply(&hello(AES_128, false))
+    else {
+        panic!("a ServerHello");
+    };
+    let extensions = encrypted_extensions(&[TRANSPORT_PARAMETERS, H3]);
+    let parts = checked
+        .check_encrypted_extensions(&extensions)
+        .unwrap()
+        .into_parts();
+    let ServerAuthentication::Certificate(awaiting) = parts.authentication else {
+        panic!("no PSK was offered");
+    };
+    // An empty context, and one entry of one byte without extensions.
+    let certificate = message(11, &[0, 0, 0, 6, 0, 0, 1, 0, 0, 0]);
+    common::ready(awaiting.certificate(&AcceptLeaf, &certificate)).unwrap()
+}
+
+/// RFC 9846 §4.5.2: the scheme of a CertificateVerify is one the hello
+/// offered.
+#[test]
+fn a_certificate_verify_of_an_unoffered_scheme_is_refused() {
+    let error = |scheme: [u8; 2]| {
+        let verify = message(15, &[scheme[0], scheme[1], 0, 1, 0]);
+        certificate_verified()
+            .certificate_verify(&verify)
+            .err()
+            .unwrap()
+    };
+    // ecdsa_secp256r1_sha256.
+    assert!(matches!(
+        error([0x04, 0x03]),
+        ServerSignatureError::UnofferedScheme { .. }
+    ));
+    // ed25519, offered, so the signature is what fails.
+    assert!(matches!(
+        error([0x08, 0x07]),
+        ServerSignatureError::CertificateVerify {
+            source: CertificateVerifyError::Signature { .. }
+        }
+    ));
+}

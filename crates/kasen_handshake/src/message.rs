@@ -472,15 +472,17 @@ pub mod codec {
     /// whatever length it states.
     const INITIAL_CAPACITY: usize = 4096;
 
-    /// [`read_handshake_message`] for a step of a handshake that receives
+    /// [`read_handshake_message`] for a place of a handshake that receives
     /// only the types in `expected`: a message of another type fails with
     /// [`UnexpectedMessageError`] before its body is read, and the limits of
-    /// the other types do not apply. `hash` bounds a Finished, so it matters
-    /// only when `expected` has that type.
+    /// the other types do not apply (RFC 9846 §4, unexpected_message).
+    /// `hash` bounds a Finished, so it matters only when `expected` has that
+    /// type.
     ///
     /// # Errors
     ///
-    /// [`ReadHandshakeMessageError`].
+    /// As [`read_handshake_message`], and [`UnexpectedMessageError`] for a
+    /// type not in `expected`.
     pub async fn read_expected_handshake_message<F: Read<Metadata = ()>>(
         io: &mut impl ReceiverAccess<Family = F>,
         limits: MessageLimits,

@@ -1,8 +1,8 @@
-use super::{copy_psk, stored_ticket};
 use crate::{
     cipher_suite::CipherSuite,
     client::{
         ServerTarget,
+        checks::new_session_ticket::{TicketOrigin, check_post_handshake_message},
         ticket::{ClientTicketStore, TakeOnceTicketMap},
     },
     clock::ManualClock,
@@ -12,7 +12,7 @@ use crate::{
         pre_shared_key::PskIndex,
     },
     message::{
-        HelloRandom, LegacySessionId,
+        HandshakeMessage, HelloRandom, LegacySessionId,
         encrypted_extensions::{
             EncryptedExtensions, EncryptedExtensionsExtension,
             codec::{read_encrypted_extensions, write_encrypted_extensions},
@@ -76,7 +76,7 @@ fn resumption_secret(backend: &AwsLcBackend) -> ResumptionSecret<Client, AwsLcBa
     let (client_hs, _): (HandshakeSecret<Client, _>, _) =
         Transcript::<Client, _>::new(backend, hash)
             .add(&ch)
-            .early_secret_with_psk(copy_psk(&psk))
+            .early_secret_with_psk(ResumptionPsk::new(Secret::new(&[0x55; 32]).unwrap()))
             .server_hello(client_shared, &sh_bytes, Some(PskIndex::new(0)))
             .unwrap();
     let (server_hs, _): (HandshakeSecret<Server, _>, _) =
@@ -153,17 +153,20 @@ fn stored_ticket_copies_bytes_out_of_received_message_buffers() {
     store.store(
         &target,
         &scope,
-        stored_ticket(
-            &parsed_nst,
-            &resumption,
-            CipherSuite::TLS_AES_128_GCM_SHA256,
-            now,
-            now,
-            true,
-            Some(&selected_protocol),
-            &peer_parameters,
-            &identity,
-        ),
+        check_post_handshake_message(&HandshakeMessage::from_encoded(nst_buf.clone()))
+            .unwrap()
+            .unwrap()
+            .stored_ticket(
+                &resumption,
+                &TicketOrigin {
+                    suite: CipherSuite::TLS_AES_128_GCM_SHA256,
+                    application_protocol: Some(selected_protocol.clone()),
+                    transport_parameters: peer_parameters.clone(),
+                    identity: identity.clone(),
+                    authenticated_at: now,
+                },
+                now,
+            ),
     );
 
     let stored = store.take(&target, &scope).unwrap();
