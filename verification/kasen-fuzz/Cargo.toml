@@ -1,0 +1,51 @@
+[package]
+name = "kasen-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+kasen_handshake = { path = "../../crates/kasen_handshake" }
+nitori_call = { version = "0.0.0", git = "https://github.com/opengensokyonet/nitori", rev = "eb99597c6170c825531f54c0dcca5c64ef17e676", default-features = false }
+nitori_crypto = { version = "0.0.0", git = "https://github.com/opengensokyonet/nitori", rev = "eb99597c6170c825531f54c0dcca5c64ef17e676" }
+nitori_crypto_aws_lc = { version = "0.0.0", git = "https://github.com/opengensokyonet/nitori", rev = "eb99597c6170c825531f54c0dcca5c64ef17e676", features = ["fixed-x25519"] }
+nitori_io = { version = "0.0.0", git = "https://github.com/opengensokyonet/nitori", rev = "eb99597c6170c825531f54c0dcca5c64ef17e676", default-features = false }
+nitori_sync = { version = "0.0.0", git = "https://github.com/opengensokyonet/nitori", rev = "eb99597c6170c825531f54c0dcca5c64ef17e676", default-features = false }
+bytes = { version = "1.12.1", default-features = false }
+time = { version = "0.3.55", default-features = false }
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "handshake_message"
+path = "fuzz_targets/handshake_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "messages"
+path = "fuzz_targets/messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "certificate_verification"
+path = "fuzz_targets/certificate_verification.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "handshake_engine"
+path = "fuzz_targets/handshake_engine.rs"
+test = false
+doc = false
+bench = false
