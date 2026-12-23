@@ -357,7 +357,7 @@ macro_rules! held_server {
 
 /// The client's handshake of `endpoints` with its verifier behind `holding`.
 macro_rules! held_client {
-    ($endpoints:expr, $holding:expr) => {{
+    ($endpoints:expr, $holding:expr, $host:expr) => {{
         let endpoints: &Endpoints = $endpoints;
         ClientHandshake::new(
             AwsLcBackend,
@@ -367,7 +367,7 @@ macro_rules! held_client {
             NoClientCertificate,
             Arc::clone(&endpoints.clock),
             (),
-            ServerTarget::from_host_name("example.com").unwrap(),
+            ServerTarget::from_host_name($host).unwrap(),
             Some(ProtocolNameList::new(vec![h3()]).unwrap()),
             ClientHandshakeSettings::default(),
         )
@@ -418,10 +418,13 @@ macro_rules! close_while_held {
     }};
 }
 
-/// Runs a server with `holding` against a client until neither moves, and
-/// pins the server's call as `$server`.
+/// Runs a server with `holding` against a client of `$host` until neither
+/// moves, and pins the server's call as `$server`.
 macro_rules! run_to_the_held_server {
     ($server:ident, $wire:ident, $endpoints:expr, $holding:expr) => {
+        run_to_the_held_server!($server, $wire, $endpoints, $holding, "example.com");
+    };
+    ($server:ident, $wire:ident, $endpoints:expr, $holding:expr, $host:expr) => {
         // Both sides are of the same endpoints: the expression runs once.
         let endpoints: &Endpoints = $endpoints;
         let mut $server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
@@ -429,7 +432,7 @@ macro_rules! run_to_the_held_server {
             MessageLimits::default(),
         )));
         let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
-            client_handshake!(endpoints, "example.com")
+            client_handshake!(endpoints, $host)
         )));
         let mut $wire = Wire::new();
         let settled = run(
@@ -535,27 +538,43 @@ fn closing_while_a_ticket_is_sealed_is_no_failure() {
     server_returns_at_the_close!(Holding::new(Service::Sealing), 0);
 }
 
+/// Runs a client of `$host` with `holding` against a server until neither
+/// moves, with the messages going through `change`, and pins the client's call
+/// as `$client`.
+macro_rules! run_to_the_held_client {
+    ($client:ident, $wire:ident, $endpoints:expr, $holding:expr, $host:expr, $change:expr) => {
+        let endpoints: &Endpoints = $endpoints;
+        let mut $client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+            held_client!(endpoints, $holding, $host)
+        )));
+        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+            server_handshake!(endpoints),
+            MessageLimits::default(),
+        )));
+        let mut $wire = Wire::new();
+        let settled = run(
+            &mut $wire,
+            |wire| poll_on!(server, wire.server, Waker::noop()),
+            |wire| poll_on!($client, wire.client, Waker::noop()),
+            $change,
+        );
+        assert!(settled.client_end.is_none());
+    };
+}
+
 /// A client whose connection closes while its verifier is held back, with the
 /// server's messages going through `change`.
 macro_rules! client_fails_with_the_close {
     ($change:expr) => {{
-        let endpoints = Endpoints::new();
         let holding = Holding::new(Service::Verification);
-        let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
-            held_client!(&endpoints, &holding)
-        )));
-        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
-            server_handshake!(&endpoints),
-            MessageLimits::default(),
-        )));
-        let mut wire = Wire::new();
-        let settled = run(
-            &mut wire,
-            |wire| poll_on!(server, wire.server, Waker::noop()),
-            |wire| poll_on!(client, wire.client, Waker::noop()),
-            $change,
+        run_to_the_held_client!(
+            client,
+            wire,
+            &Endpoints::new(),
+            &holding,
+            "example.com",
+            $change
         );
-        assert!(settled.client_end.is_none());
         let end = close_while_held!(client, wire.client, holding);
         assert!(matches!(
             end,
@@ -623,4 +642,63 @@ fn an_answer_that_is_there_at_the_close_is_taken() {
         })))
     ));
     assert!(holding.answered());
+}
+
+/// A service that refuses once the connection has closed: no alert is sent, so
+/// the failure is the close, which came first.
+#[test]
+fn a_refusal_that_is_there_at_the_close_is_not_the_failure() {
+    // The server has no target of this name.
+    let holding = Holding::new(Service::Target);
+    let endpoints = Endpoints::new();
+    run_to_the_held_server!(server, wire, &endpoints, &holding, "other.example");
+    holding.release();
+    wire.server.parameters.connection.close();
+    assert!(matches!(
+        poll_on!(server, wire.server, Waker::noop()),
+        Poll::Ready(ControlFlow::Break(Err(HandshakeError::Transport {
+            source: Fault::Closed
+        })))
+    ));
+    assert!(holding.answered());
+    assert_eq!(wire.server.parameters.connection.failures, 0);
+
+    // The server answers with a certificate that is not for this name.
+    let holding = Holding::new(Service::Verification);
+    let mut endpoints = Endpoints::new();
+    endpoints.fallback = true;
+    run_to_the_held_client!(
+        client,
+        wire,
+        &endpoints,
+        &holding,
+        "other.example",
+        unchanged
+    );
+    holding.release();
+    wire.client.parameters.connection.close();
+    assert!(matches!(
+        poll_on!(client, wire.client, Waker::noop()),
+        Poll::Ready(ControlFlow::Break(Err(HandshakeError::Transport {
+            source: Fault::Closed
+        })))
+    ));
+    assert!(holding.answered());
+    assert_eq!(wire.client.parameters.connection.failures, 0);
+}
+
+/// Once the handshake has completed, an answer that is there does not make the
+/// close a failure either.
+#[test]
+fn a_ticket_that_is_there_at_the_close_is_no_failure() {
+    let holding = Holding::new(Service::Sealing);
+    run_to_the_held_server!(server, wire, &Endpoints::new(), &holding);
+    holding.release();
+    wire.server.parameters.connection.close();
+    assert!(matches!(
+        poll_on!(server, wire.server, Waker::noop()),
+        Poll::Ready(ControlFlow::Break(Ok(())))
+    ));
+    assert!(holding.answered());
+    assert_eq!(wire.server.parameters.connection.failures, 0);
 }

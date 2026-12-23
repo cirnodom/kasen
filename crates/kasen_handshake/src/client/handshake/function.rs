@@ -84,7 +84,8 @@ macro_rules! unless_closed {
 /// [`poll_closing`](ClientConnection::poll_closing). When the connection
 /// closes first, it drops the verification and returns the connection's
 /// error. An answer that is there when the function is polled is taken, also
-/// when the connection has closed by then.
+/// when the connection has closed by then. If it is a failure, the function
+/// still ends with the connection's error, as the close came first.
 ///
 /// The handshake is given up by dropping the future. After it completed, that
 /// leaves nobody to read what the server sends at 1-RTT.
@@ -149,16 +150,22 @@ where
     let error = error.map(Arc::new, |error| error);
     let closed = io.with(|view| {
         let mut view = view.into_pin();
-        let closed = W::closed(view.as_mut()).is_some();
-        if !closed {
+        let closed = W::closed(view.as_mut());
+        if closed.is_none() {
             W::fail(view, &error);
         }
         closed
     });
-    if completed && closed {
-        return Ok(());
-    }
-    Err(RunHandshakeError::Handshake { source: error })
+    let source = match (closed, error) {
+        (Some(_), _) if completed => return Ok(()),
+        // The connection closed first, for a reason of its own: nobody is told
+        // what the handshake found after that.
+        (Some(source), HandshakeError::Alert { .. } | HandshakeError::ProtocolViolation { .. }) => {
+            transport(source)
+        }
+        (_, error) => error,
+    };
+    Err(RunHandshakeError::Handshake { source })
 }
 
 /// How the handshake fails with the verifier's failure `V`, before the
