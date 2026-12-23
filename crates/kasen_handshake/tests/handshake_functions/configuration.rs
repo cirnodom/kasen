@@ -3,15 +3,16 @@
 
 use crate::{
     calls::{
-        ClientHandshake, ClientRun, Connect, Recording, Serve, ServerHandshake, ServerRun,
-        ServerStart,
+        ClientEvent, ClientHandshake, ClientRun, Connect, Recording, Serve, ServerHandshake,
+        ServerRun, ServerStart,
     },
     common::{
-        pki::{self, verifier},
-        streams::{ClientSide, ConnectionState, Fault, LEVELS, ServerSide},
+        pki::{self, leaf_key, verifier},
+        streams::{ClientSide, ConnectionState, Fault, LEVELS, ServerSide, index},
     },
     suite::{
-        Connection, Endpoints, Sender, Wire, agreed, h3, offering, run, sni_targets, unchanged,
+        Connection, Endpoints, Sender, Wire, agreed, h3, messages, offering, run, sni_targets,
+        unchanged,
     },
 };
 use bytes::Bytes;
@@ -27,7 +28,7 @@ use kasen_handshake::{
         checks::encrypted_extensions::EarlyDataOutcome,
         handshake::{
             ClientHandshakeConfiguration, ClientHandshakeConfigurationError,
-            ClientHandshakeSettings,
+            ClientHandshakeSettings, ServerIdentity,
         },
         identity::NoClientCertificate,
         offering::{InvalidOfferError, PreferenceOffering},
@@ -535,6 +536,83 @@ fn a_retry_rejects_0_rtt_before_the_second_client_hello() {
             "to 1-RTT",
         ]
     );
+}
+
+/// 0-RTT that EncryptedExtensions reject stops when they arrive, before the
+/// server's Finished, which the handshake still waits for.
+#[test]
+fn encrypted_extensions_alone_reject_0_rtt() {
+    let endpoints = Endpoints::new();
+    connect!(&endpoints, Wire::new(), "example.com", unchanged);
+    let mut wire = Wire::new();
+    wire.server.parameters.early_data = false;
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
+        server_handshake!(&endpoints),
+        MessageLimits::default()
+    )));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(
+        client_handshake!(&endpoints, "example.com")
+    )));
+    let (mut server_events, mut client_events) = (Vec::new(), Vec::new());
+    while let Poll::Ready(ControlFlow::Continue(event)) = poll_client!(client, &mut wire) {
+        client_events.push(event);
+    }
+    assert!(wire.deliver(&mut unchanged));
+    while let Poll::Ready(ControlFlow::Continue(event)) = poll_server!(server, &mut wire) {
+        server_events.push(event);
+    }
+
+    // Of the server's Handshake flight, EncryptedExtensions alone arrives.
+    let handshake = index(CryptoLevel::Handshake);
+    let mut flight = core::mem::take(&mut wire.server.output.levels[handshake]);
+    let (message_type, range) = messages(&flight).swap_remove(0);
+    assert_eq!(message_type, HandshakeType::ENCRYPTED_EXTENSIONS);
+    let rest = flight.split_off(range.end);
+    assert!(!rest.is_empty());
+    assert!(wire.deliver(&mut unchanged));
+    wire.client.input.levels[handshake].extend(flight);
+    while let Poll::Ready(ControlFlow::Continue(event)) = poll_client!(client, &mut wire) {
+        client_events.push(event);
+    }
+    assert!(matches!(poll_client!(client, &mut wire), Poll::Pending));
+    assert_eq!(
+        wire.client.parameters.connection.log,
+        [
+            "local",
+            "ClientHello",
+            "early data",
+            "handshake keys",
+            "to Handshake",
+            "peer",
+            "reject early data",
+        ]
+    );
+    assert!(matches!(
+        client_events[..],
+        [
+            ClientEvent::EarlyDataOffered(_),
+            ClientEvent::ServerHelloRead(_)
+        ]
+    ));
+    assert_eq!(
+        wire.client.parameters.peer.as_deref(),
+        Some(&b"server parameters"[..])
+    );
+
+    wire.client.input.levels[handshake].extend(rest);
+    let run = run(
+        &mut wire,
+        |wire| poll_server!(server, wire),
+        |wire| poll_client!(client, wire),
+        unchanged,
+    );
+    server_events.extend(run.server_events);
+    client_events.extend(run.client_events);
+    assert!(matches!(run.server_end, Some(Ok(()))));
+    let agreed = agreed(&server_events, &client_events);
+    assert!(agreed.resumed && !agreed.zero_rtt);
+    assert_eq!(agreed.early_data, EarlyDataOutcome::Rejected);
+    assert_eq!(agreed.identity, ServerIdentity::Resumed(leaf_key()));
 }
 
 /// Without application protocols the connection is still configured; a

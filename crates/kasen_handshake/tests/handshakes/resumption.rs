@@ -54,7 +54,21 @@ fn a_retry_rejects_0_rtt_but_resumes() {
     // The server now wants a group the client does not share.
     endpoints.server_groups = vec![NamedGroup::SECP256R1, NamedGroup::X25519];
     endpoints.group_preference = GroupPreference::TableOrder;
-    let second = connect!(&endpoints, Wire::new(), "example.com", unchanged);
+    let mut retries = Vec::new();
+    let second = connect!(
+        &endpoints,
+        Wire::new(),
+        "example.com",
+        record_retries(&mut retries)
+    );
+    assert_eq!(
+        retries,
+        [(
+            CipherSuite::TLS_AES_128_GCM_SHA256,
+            Some(NamedGroup::SECP256R1),
+            false
+        )]
+    );
     assert!(matches!(second.server_end, Some(Ok(()))));
     assert_eq!(
         second

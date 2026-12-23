@@ -445,6 +445,31 @@ macro_rules! connect {
 
 pub(crate) fn unchanged(_: Sender, _: CryptoLevel, _: &mut Vec<u8>) {}
 
+/// What a HelloRetryRequest says: its cipher suite, the group it asks for,
+/// and whether it has a cookie.
+pub(crate) type RetryFields = (CipherSuite, Option<NamedGroup>, bool);
+
+/// Changes nothing, and records what each HelloRetryRequest that passes says.
+pub(crate) fn record_retries(
+    retries: &mut Vec<RetryFields>,
+) -> impl FnMut(Sender, CryptoLevel, &mut Vec<u8>) {
+    |from, level, bytes| {
+        if from != Sender::Server || level != CryptoLevel::Initial {
+            return;
+        }
+        for (_, range) in messages(bytes) {
+            let message = read_server_hello_message(&mut &bytes[range]).unwrap();
+            if let ServerHelloMessage::HelloRetryRequest(request) = message {
+                retries.push((
+                    request.cipher_suite(),
+                    request.key_share(),
+                    request.cookie().is_some(),
+                ));
+            }
+        }
+    }
+}
+
 /// The secrets and facts of a completed connection, checked to agree on
 /// both sides.
 pub(crate) struct Agreed {

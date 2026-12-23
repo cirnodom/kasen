@@ -317,6 +317,33 @@ fn a_retry_request_that_changes_nothing_it_may_is_refused() {
     ));
 }
 
+#[test]
+fn a_checked_retry_request_says_what_it_asks_for() {
+    let checked = |group, cookie| {
+        let first = sent(false, b"h3", false).sent;
+        match first.check_reply(&retry(CHACHA20, group, cookie)) {
+            Ok(ServerReply::HelloRetryRequest(checked)) => checked,
+            _ => panic!("a HelloRetryRequest"),
+        }
+    };
+    for (group, cookie) in [
+        (Some(SECP256R1), false),
+        (Some(SECP256R1), true),
+        (None, true),
+    ] {
+        let checked = checked(group, cookie);
+        assert_eq!(
+            checked.cipher_suite(),
+            CipherSuite::TLS_CHACHA20_POLY1305_SHA256
+        );
+        assert_eq!(
+            checked.requested_group().map(|group| group.algorithm()),
+            group.map(|_| NamedGroup::SECP256R1)
+        );
+        assert_eq!(checked.has_cookie(), cookie);
+    }
+}
+
 /// The second hello after a request of `suite` that carries a cookie only.
 fn retried(suite: u16) -> SentRetryClientHello<AwsLcBackend> {
     let first = sent(true, b"h3", true).sent;
