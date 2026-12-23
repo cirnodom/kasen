@@ -1,0 +1,15 @@
+Default host: x86_64-unknown-linux-gnu
+rustup home:  /opt/rustup
+
+installed toolchains
+--------------------
+stable-x86_64-unknown-linux-gnu (default)
+nightly-2026-12-22-x86_64-unknown-linux-gnu (active)
+
+active toolchain
+----------------
+name: nightly-2026-12-22-x86_64-unknown-linux-gnu
+active because: overridden by '/home/antigravity/cirnodom/kasen/rust-toolchain.toml'
+installed targets:
+  x86_64-unknown-linux-gnu
+  x86_64-unknown-none

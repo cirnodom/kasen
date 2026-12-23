@@ -1,0 +1,1143 @@
+== git sources
+git sources ok: nitori_bytes, nitori_call, nitori_crypto, nitori_crypto_aws_lc, nitori_io, nitori_sync, snafu
+ok
+== fmt
+ok
+== clippy
+    Checking kasen_handshake v0.0.0 (/home/antigravity/cirnodom/kasen/crates/kasen_handshake)
+    Finished `dev` profile [unoptimized] target(s) in 7.71s
+ok
+== clippy --all-features
+    Finished `dev` profile [unoptimized] target(s) in 0.06s
+ok
+== no_std: kasen_handshake
+    Checking kasen_handshake v0.0.0 (/home/antigravity/cirnodom/kasen/crates/kasen_handshake)
+    Finished `dev` profile [unoptimized] target(s) in 3.58s
+ok
+== test
+   Compiling kasen_handshake v0.0.0 (/home/antigravity/cirnodom/kasen/crates/kasen_handshake)
+    Finished `test` profile [unoptimized] target(s) in 15.87s
+     Running unittests src/lib.rs (target/debug/build/kasen_handshake/5d1829d0ee5705ef/out/kasen_handshake-5d1829d0ee5705ef)
+
+running 149 tests
+test cipher_suite::tests::suites_map_to_their_hash_and_aead ... ok
+test client::checks::tests::each_failure_of_a_check_calls_for_its_alert ... ok
+test cipher_suite::tests::a_suite_is_supported_with_its_hash_and_a_named_aead ... ok
+test client::offering::tests::a_retry_moves_the_key_share_for_that_target ... ok
+test client::offering::tests::the_offer_holds_what_the_backend_supports ... ok
+test client::offering::tests::without_a_supported_key_share_group_the_first_group_carries_one ... ok
+test client::offering::tests::key_shares_are_of_listed_groups ... ok
+test client::tests::a_target_is_a_lowercase_host_name ... ok
+test client::tests::a_trailing_dot_is_not_part_of_the_target ... ok
+test client::ticket::tests::a_ticket_is_taken_once_and_only_for_its_target ... ok
+test client::ticket::tests::a_ticket_past_its_lifetime_or_the_maximum_age_is_dropped ... ok
+test client::ticket::tests::clock_rollback_does_not_fail_open_with_zero_lifetime_or_zero_resumption_window ... ok
+test client::ticket::tests::each_target_keeps_its_newest_tickets ... ok
+test client::ticket::tests::the_obfuscated_ticket_age_adds_ticket_age_add ... ok
+test client::ticket::tests::tickets_under_same_target_are_isolated_by_resumption_scope ... ok
+test clock::tests::a_manual_clock_moves_when_told ... ok
+test client::ticket::tests::tickets_past_max_resumption_lifetime_are_dropped_unless_unlimited ... ok
+test clock::tests::an_overflowing_advance_leaves_the_clock_unchanged ... ok
+test clock::tests::elapsed_is_none_backwards ... ok
+test clock::tests::the_system_clock_is_past_the_epoch ... ok
+test code_point::tests::lists_must_hold_whole_code_points ... ok
+test code_point::tests::construction_checks_the_count ... ok
+test extension::tests::seen_rejects_duplicates_and_handles_many_distinct_types ... ok
+test message::certificate::tests::a_raw_public_key_is_one_entry_at_most ... ok
+test message::certificate::tests::entries_keep_their_extensions ... ok
+test message::certificate::tests::entry_rules ... ok
+test message::certificate_request::tests::a_request_is_not_built_without_signature_algorithms ... ok
+test message::certificate_request::tests::a_request_may_carry_server_name ... ok
+test message::certificate_request::tests::request_rules ... ok
+test message::certificate_verify::tests::the_signature_fills_the_body ... ok
+test extension::tests::block_reader_accepts_many_distinct_extensions_and_rejects_duplicate ... ok
+test message::client_hello::tests::a_hello_of_an_earlier_version_is_a_protocol_version_error ... ok
+test message::client_hello::tests::a_minimal_hello_reads_and_writes_back ... ok
+test message::client_hello::tests::a_short_body_and_excess_bytes_are_decode_errors ... ok
+test message::client_hello::tests::a_type_may_appear_once ... ok
+test message::client_hello::tests::an_extension_block_may_be_7_bytes ... ok
+test message::client_hello::tests::another_message_type_is_unexpected ... ok
+test message::client_hello::tests::construction_checks_the_block ... ok
+test message::client_hello::tests::extension_data_is_checked ... ok
+test message::client_hello::tests::field_rules ... ok
+test message::client_hello::tests::opaque_and_unknown_extensions_are_kept ... ok
+test message::client_hello::tests::pre_shared_key_must_be_last ... ok
+test message::encrypted_extensions::tests::a_client_extension_is_not_allowed ... ok
+test message::encrypted_extensions::tests::server_extensions_read_and_write_back ... ok
+test extension::key_share::tests::duplicate_groups_are_rejected_and_many_distinct_groups_succeed ... ok
+test message::encrypted_extensions::tests::server_name_is_empty ... ok
+test message::encrypted_extensions::tests::the_selected_protocol_is_one_name ... ok
+test message::finished::tests::verify_data_is_as_long_as_the_hash ... ok
+test message::new_session_ticket::tests::a_lifetime_above_seven_days_reads_as_seven_days ... ok
+test message::new_session_ticket::tests::ticket_rules ... ok
+test message::server_hello::tests::a_legacy_version_other_than_tls_1_2_is_a_protocol_version_error ... ok
+test message::new_session_ticket::tests::an_extension_block_may_be_65535_bytes ... ok
+test message::server_hello::tests::a_broken_block_after_a_refused_extension_is_a_block_error ... ok
+test message::server_hello::tests::a_server_hello_of_an_earlier_version_is_a_protocol_version_error ... ok
+test message::server_hello::tests::a_short_retry_block_is_a_decode_error ... ok
+test message::server_hello::tests::a_tls_1_3_server_hello_may_not_carry_protocol_names ... ok
+test message::server_hello::tests::construction_rejects_the_retry_random ... ok
+test message::server_hello::tests::field_rules ... ok
+test message::server_hello::tests::each_message_allows_its_extensions ... ok
+test message::server_hello::tests::the_random_tells_a_retry_apart ... ok
+test message::tests::a_length_above_the_limit_fails_before_the_body ... ok
+test message::tests::a_message_is_collected_across_waits ... ok
+test message::tests::a_long_body_is_collected_as_it_grows ... ok
+test message::tests::a_stream_that_ends_within_a_message_is_a_decode_error ... ok
+test message::tests::extension_subset_follow_the_table ... ok
+test message::tests::limits_default_and_are_bounded ... ok
+test message::tests::structured_extensions_are_the_allowed_ones_with_a_structure ... ok
+test message::tests::finished_is_limited_by_the_hash ... ok
+test message::tests::the_public_reader_receives_every_carried_type ... ok
+test message::tests::types_quic_does_not_carry_are_unexpected ... ok
+test schedule::tests::a_traffic_secret_is_as_long_as_its_hash ... ok
+test schedule::tests::client::a_client_accepts_only_the_psk_it_offered ... ok
+test schedule::tests::client::a_declined_psk_leaves_the_early_secret_without_it ... ok
+test schedule::tests::client::s3_client ... ok
+test schedule::tests::client::s3_client_checks_the_signature ... ok
+test schedule::tests::client::s4_client ... ok
+test schedule::tests::labels_and_nonces_are_bounded ... ok
+test schedule::tests::client::s5_client ... ok
+test schedule::tests::s3_server_rejects_another_finished ... ok
+test schedule::tests::s3_server ... ok
+test schedule::tests::s4_server_checks_the_binder ... ok
+test schedule::tests::s4_server ... ok
+test server::choice::tests::a_shared_group_avoids_a_retry ... ok
+test schedule::tests::s5_server ... ok
+test server::choice::tests::nothing_in_common_fails ... ok
+test server::choice::tests::the_offer_of_a_client_hello ... ok
+test server::choice::tests::the_table_order_wins_over_the_clients ... ok
+test server::identity::tests::a_pem_chain_without_certificates_or_with_bad_base64_fails ... ok
+test server::identity::tests::a_pem_chain_keeps_the_certificates_in_order_and_skips_other_sections ... ok
+test server::identity::tests::the_keys_first_offered_scheme_signs ... ok
+test server::identity::tests::a_scheme_the_client_did_not_offer_or_pkcs1_is_not_used ... ok
+test server::layers::tests::accepted_hello_decode_and_from_first_preserve_message_and_state ... ok
+test server::layers::tests::preopened_layers_hand_the_first_opening_over_and_open_the_second ... ok
+test server::layers::tests::the_hello_passes_through_as_it_came ... ok
+test server::peer::tests::no_certificate_is_asked_for ... ok
+test server::targets::tests::a_name_inserted_with_a_trailing_dot_is_served_without_it ... ok
+test message::tests::a_long_message_is_collected_across_waits ... ok
+test server::targets::tests::a_preselected_target_is_handed_over_for_any_client_hello ... ok
+test server::targets::tests::an_unknown_or_missing_name_takes_the_fallback ... ok
+test server::targets::tests::the_name_picks_the_target_and_its_protocol ... ok
+test server::targets::tests::without_a_common_protocol_selection_fails ... ok
+test server::ticket::tests::a_full_table_refuses_until_tickets_expire ... ok
+test server::ticket::tests::a_full_table_sweeps_every_expired_entry_and_no_other ... ok
+test server::ticket::tests::a_lifetime_past_the_range_of_time_does_not_expire ... ok
+test client::checks::new_session_ticket::tests::stored_ticket_copies_bytes_out_of_received_message_buffers ... ok
+test server::ticket::tests::a_sweep_uses_the_window_of_the_sealing_table ... ok
+test server::ticket::tests::a_ticket_admits_early_data_once ... ok
+test server::ticket::tests::a_ticket_without_early_data_does_not_admit_it ... ok
+test server::ticket::tests::an_expired_ticket_does_not_open ... ok
+test server::ticket::tests::an_offered_ticket_opens_with_its_psk_and_state ... ok
+test server::ticket::tests::each_connection_gets_the_configured_number_of_tickets ... ok
+test server::ticket::tests::evict_oldest_replaces_oldest_entry_and_handles_zero_capacity ... ok
+test server::ticket::tests::entries_removed_by_admitting_or_opening_leave_no_index_behind ... ok
+test server::ticket::tests::max_resumption_lifetime_clamps_ticket_lifetime_and_stops_past_window ... ok
+test server::ticket::tests::resumption_alone_does_not_spend_a_ticket ... ok
+test server::ticket::tests::eviction_takes_entries_in_the_order_they_were_issued ... ok
+test server::ticket::tests::table_opened_does_not_evaluate_hello_key_closure ... ok
+test verify::der::tests::a_boolean_is_one_octet_of_zeros_or_ones ... ok
+test server::ticket::tests::zero_lifetime_and_rollback_with_zero_window_do_not_fail_open_or_evict ... ok
+test verify::der::tests::integers_are_read_in_their_shortest_form_only ... ok
+test verify::der::tests::times_read_in_both_forms ... ok
+test verify::der::tests::malformed_elements_fail ... ok
+test verify::der::tests::lengths_short_and_long_round_trip ... ok
+test verify::public_key::tests::a_key_with_a_longer_length_than_needed_is_malformed ... ok
+test verify::public_key::tests::an_ecdsa_key_parses_with_its_curve ... ok
+test verify::public_key::tests::other_keys_are_rejected ... ok
+test verify::public_key::tests::rsa_and_ed25519_keys_parse ... ok
+test verify::tests::a_log_key_must_be_p256_or_rsa ... ok
+test verify::tests::a_long_validity_needs_three_scts ... ok
+test verify::tests::an_expired_certificate_fails ... ok
+test verify::tests::a_distrusted_key_fails_wherever_it_is ... ok
+test verify::tests::a_stale_log_list_fails_closed_by_default ... ok
+test verify::tests::an_unknown_root_fails ... ok
+test verify::tests::an_sct_counts_only_with_its_signature ... ok
+test verify::tests::an_sct_from_a_log_retired_before_it_does_not_count ... ok
+test verify::tests::log_creation_requires_sha256_support ... ok
+test verify::tests::another_name_fails ... ok
+test verify::tests::local_transparency_failures_call_for_internal_error_and_peer_failures_for_bad_certificate ... ok
+test verify::tests::the_ids_of_the_logs_are_those_of_the_list ... ok
+test verify::tests::the_scts_come_from_two_operators_at_least ... ok
+test verify::tests::the_verifier_as_a_capability ... ok
+test verify::transparency::tests::a_signature_is_whole_octets ... ok
+test verify::transparency::tests::a_serial_number_is_read_in_its_shortest_form_only ... ok
+test verify::tests::the_chain_verifies_with_its_embedded_scts ... ok
+test verify::transparency::tests::the_critical_field_of_the_sct_list_is_a_boolean ... ok
+test verify::transparency::tests::the_signature_ends_a_certificate ... ok
+test verify::transparency::tests::the_signature_algorithm_is_the_one_in_the_tbs_certificate ... ok
+test verify::transparency::tests::the_version_is_one_that_the_fields_allow ... ok
+test verify::der::tests::lengths_are_read_in_their_shortest_form_only ... ok
+
+test result: ok. 149 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running tests/client_checks.rs (target/debug/build/kasen_handshake/bc21dfaa0f407636/out/client_checks-bc21dfaa0f407636)
+
+running 12 tests
+test a_retry_request_without_supported_versions_misses_an_extension ... ok
+test a_checked_retry_request_says_what_it_asks_for ... ok
+test a_retry_request_that_changes_nothing_it_may_is_refused ... ok
+test a_certificate_verify_of_an_unoffered_scheme_is_refused ... ok
+test a_server_hello_that_does_not_fit_the_offer_is_refused ... ok
+test a_ticket_of_lifetime_zero_is_discarded ... ok
+test an_expired_ticket_is_not_offered ... ok
+test an_empty_server_certificate_is_a_decode_error ... ok
+test a_ticket_too_long_for_a_client_hello_is_discarded ... ok
+test early_data_needs_the_protocol_of_the_ticket_and_the_caller ... ok
+test encrypted_extensions_that_do_not_fit_are_refused ... ok
+test the_reply_after_a_retry_keeps_to_the_retry ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/external_handshake.rs (target/debug/build/kasen_handshake/47c6f549bcaa7e5d/out/external_handshake-47c6f549bcaa7e5d)
+
+running 145 tests
+test closing::a_connection_that_closes_while_it_is_held_is_not_given_back_again ... ok
+test closing::a_closed_connection_is_not_given_back ... ok
+test closing::closing_during_the_handshake_is_a_failure_not_reported_again ... ok
+test closing::closing_after_the_handshake_is_no_failure ... ok
+test configuration::a_first_message_read_before_does_not_spare_the_initial_window ... ok
+test configuration::a_protocol_configuration_may_refuse ... ok
+test configuration::a_first_message_read_elsewhere_is_a_mistake_until_it_is_there ... ok
+test configuration::a_returned_configuration_shows_the_mistake ... ok
+test configuration::a_client_gives_the_connection_back_until_its_configuration_is_right ... ok
+test configuration::a_server_gives_the_connection_back_until_its_windows_suffice ... ok
+test configuration::a_server_goes_on_with_a_corrected_configuration ... ok
+test configuration::the_windows_hold_the_longest_message_of_each_level ... ok
+test configuration::a_retry_rejects_0_rtt_before_the_second_client_hello ... ok
+test configuration::encrypted_extensions_alone_reject_0_rtt ... ok
+test rustls_peers::client::a_full_handshake_with_a_rustls_server ... ok
+test configuration::the_functions_use_the_connection_in_order ... ok
+test rustls_peers::client::the_client_answers_a_certificate_request_with_an_empty_certificate ... ok
+test rustls_peers::client::the_client_resumes_a_rustls_ticket_with_0_rtt ... ok
+test rustls_peers::client::the_client_retries_with_the_group_a_rustls_server_asks_for ... ok
+test rustls_peers::server::a_full_handshake_with_a_rustls_client ... ok
+test rustls_peers::server::a_rustls_client_resumes_with_0_rtt ... ok
+test rustls_peers::server::a_rustls_client_retries_with_the_group_the_server_asks_for ... ok
+test suite::certificate_context::a_certificate_request_may_carry_server_name ... ok
+test suite::certificate_context::a_certificate_request_with_a_context_fails_with_illegal_parameter ... ok
+test suite::admit_key::client_hello_key_covers_only_authenticated_prefix_excluding_binders ... ok
+test suite::admit_key::admit_early_data_closure_skips_hashing_when_not_called ... ok
+test suite::certificate_context::a_server_certificate_with_a_context_fails_with_illegal_parameter ... ok
+test suite::certificate_schemes::a_selection_is_given_the_schemes_for_the_signatures_in_certificates ... ok
+test suite::early_data_parameters::early_data_accepted_with_changed_alpn_fails_with_illegal_parameter ... ok
+test suite::early_data_parameters::early_data_accepted_with_changed_suite_fails_with_illegal_parameter ... ok
+test suite::failures::a_certificate_for_another_name_fails_with_bad_certificate ... ok
+test suite::early_data_parameters::ordinary_psk_resumption_allows_changed_suite_and_alpn_when_early_data_is_rejected ... ok
+test suite::failures::a_changed_client_finished_fails_with_decrypt_error ... ok
+test suite::failures::a_changed_server_finished_fails_with_decrypt_error ... ok
+test suite::failures::a_changed_binder_fails_with_decrypt_error ... ok
+test suite::failures::a_client_hello_of_supported_versions_alone_fails_with_missing_extension ... ok
+test suite::failures::a_changed_signature_fails_with_decrypt_error ... ok
+test suite::failures::a_client_hello_with_a_session_id_is_a_protocol_violation ... ok
+test suite::failures::a_client_hello_without_tls_1_3_fails_with_protocol_version ... ok
+test suite::failures::a_client_hello_without_transport_parameters_fails_with_missing_extension ... ok
+test suite::failures::bytes_left_unread_at_a_level_fail_through_the_connection ... ok
+test suite::failures::a_scheme_that_does_not_fit_the_key_fails_with_illegal_parameter ... ok
+test suite::failures::a_key_update_after_the_handshake_fails_with_unexpected_message ... ok
+test suite::failures::a_ticket_with_another_early_data_size_is_a_protocol_violation ... ok
+test suite::failures::refused_transport_parameters_fail_through_the_connection ... ok
+test suite::failures::the_version_is_judged_before_the_session_id ... ok
+test suite::failures::bytes_the_client_leaves_unread_at_a_level_fail_through_the_connection ... ok
+test suite::failures::without_a_common_application_protocol_the_server_fails ... ok
+test suite::full_handshake::the_calls_of_both_sides_are_send ... ok
+test suite::full_handshake::a_full_handshake_agrees_on_every_secret ... ok
+test suite::full_handshake::a_deciding_server_hands_its_openings_to_the_function_across_a_retry ... ok
+test suite::full_handshake::the_shared_capabilities_of_the_mutex_family_are_send_and_sync ... ok
+test suite::full_handshake::the_first_client_hello_is_read_on_its_own ... ok
+test suite::hostile_client::a_full_handshake_without_signature_algorithms_is_refused ... ok
+test suite::hostile_client::a_psk_without_key_exchange_modes_is_refused ... ok
+test suite::full_handshake::a_hello_retry_request_moves_the_key_share ... ok
+test suite::hostile_client::a_psk_without_psk_dhe_ke_is_not_resumed ... ok
+test suite::hostile_client::a_second_hello_that_withdraws_the_group_is_refused ... ok
+test suite::hostile_client::a_second_hello_that_withdraws_the_suite_is_refused ... ok
+test suite::hostile_client::a_hello_without_supported_groups_or_key_share_is_refused ... ok
+test suite::hostile_client::a_second_hello_with_a_session_id_is_a_protocol_violation ... ok
+test suite::hostile_client::a_second_hello_with_another_share_besides_the_requested_one_is_refused ... ok
+test suite::hostile_client::a_ticket_of_another_hash_is_not_resumed ... ok
+test suite::hostile_client::a_session_id_is_refused_before_the_layers_open_the_second_hello ... ok
+test suite::hostile_client::a_session_past_the_resumption_limit_is_not_resumed ... ok
+test suite::hostile_client::early_data_after_a_retry_is_not_admitted ... ok
+test suite::hostile_client::early_data_is_not_admitted_for_a_later_identity ... ok
+test suite::hostile_client::a_ticket_of_another_target_is_not_resumed ... ok
+test suite::hostile_client::early_data_is_not_admitted_without_the_extension ... ok
+test suite::hostile_client::the_written_client_hello_is_admitted_without_a_retry ... ok
+test suite::hostile_client::early_data_with_a_stale_ticket_age_is_not_admitted ... ok
+test suite::hostile_client::another_message_instead_of_finished_is_rejected_from_its_header ... ok
+test suite::layers_state::hello_layers_carry_custom_state_across_hello_retry_request ... ok
+test suite::post_handshake::a_certificate_request_after_the_handshake_is_a_protocol_violation ... ok
+test suite::protocol_offer::a_preselected_protocol_the_client_did_not_offer_fails_with_internal_error ... ok
+test suite::protocol_offer::a_second_client_hello_that_withdraws_the_protocol_fails_with_illegal_parameter ... ok
+test suite::resumption::a_retry_rejects_0_rtt_but_resumes ... ok
+test suite::resumption::a_ticket_without_0_rtt_resumes_without_offering_it ... ok
+test suite::resumption::the_connection_can_reject_0_rtt ... ok
+test suite::resumption::a_ticket_resumes_with_0_rtt_accepted ... ok
+test suite::resumption_lifetime::the_server_clamps_custom_ticket_policy_lifetime_to_remaining_resumption_window ... ok
+test suite::resumption_lifetime::write_next_ticket_skips_zero_lifetime_slot_and_issues_subsequent_valid_slot ... ok
+test suite::resumption_lifetime::clock_rollback_with_zero_resumption_window_or_zero_lifetime_does_not_fail_open_or_emit_tickets ... ok
+test suite::resumption_lifetime::continuous_resumption_inherits_authenticated_at_and_stops_at_max_lifetime ... ok
+test suite::resumption_scope::server_rejects_resumption_and_early_data_across_scopes ... ok
+test suite::retry_early_data::early_data_accepted_after_a_retry_fails_with_unsupported_extension ... ok
+test suite::resumption_scope::server_binds_newly_issued_tickets_to_negotiated_resumption_scope ... ok
+test suite::resumption_lifetime::unlimited_max_resumption_lifetime_allows_continuous_resumption_past_seven_days ... ok
+test suite::resumption_scope::the_client_reads_and_stores_tickets_under_separate_scopes ... ok
+test suite::scripted_client::a_client_that_does_not_name_psk_dhe_ke_gets_no_tickets ... ok
+test suite::server_checks::a_checked_client_hello_has_no_session_id ... ok
+test suite::server_checks::a_choice_the_client_did_not_offer_is_refused ... ok
+test suite::retry_preference::authenticated_retry_updates_group_preference ... ok
+test suite::scripted_client::bytes_after_the_clients_finished_fail_through_the_connection ... ok
+test suite::retry_preference::unauthenticated_retry_does_not_update_group_preference ... ok
+test suite::server_checks::a_group_the_client_did_not_offer_is_refused ... ok
+test suite::server_checks::a_client_that_offers_protocols_needs_one_selected ... ok
+test suite::server_checks::a_client_hello_without_what_the_server_requires_is_refused ... ok
+test suite::server_checks::a_second_hello_taken_for_a_first_one_cannot_resume ... ok
+test suite::server_checks::a_selection_after_a_retry_keeps_early_data_out ... ok
+test suite::server_checks::a_server_that_does_not_resume_says_why ... ok
+test suite::server_checks::early_data_needs_a_ticket_that_allows_it ... ok
+test suite::server_checks::a_second_hello_keeps_the_selected_protocol ... ok
+test suite::server_checks::early_data_the_ticket_policy_refuses_is_not_admitted ... ok
+test suite::server_checks::the_anti_replay_key_covers_the_client_hello_without_its_binders ... ok
+test suite::server_checks::verifying_a_resumption_checks_the_offer_itself ... ok
+test suite::server_name::a_client_hello_without_server_name_gets_no_answer_to_it ... ok
+test suite::server_name::a_name_that_the_fallback_serves_is_answered ... ok
+test suite::server_name::a_full_handshake_answers_server_name_and_a_resumed_one_does_not ... ok
+test suite::ticket_full::multi_ticket_random_failure_reports_failed_then_advances_to_issue_next_slot ... ok
+test suite::ticket_full::multi_ticket_table_full_reports_failed_then_continues_remaining_slots ... ok
+test suite::ticket_full::full_table_with_default_skip_reports_non_fatal_failure_and_preserves_existing_tickets ... ok
+test suite::ticket_full::zero_capacity_with_evict_oldest_safely_reports_table_full ... ok
+test suite::ticket_isolation::stored_ticket_detaches_from_received_encrypted_extensions_and_completed_slices ... ok
+test suite::ticket_messages::a_session_at_the_resumption_limit_asks_for_no_ticket ... ok
+test suite::ticket_messages::a_ticket_without_an_age_add_is_skipped_and_reported ... ok
+test suite::ticket_messages::each_ticket_has_its_own_nonce_and_a_fresh_age_add ... ok
+test suite::ticket_messages::the_time_to_seal_a_ticket_counts ... ok
+test suite::unsolicited_extensions::encrypted_extensions_with_unsolicited_alpn_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::encrypted_extensions_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::ticket_full::full_table_with_evict_oldest_evicts_oldest_and_issues_new_ticket ... ok
+test suite::unsolicited_extensions::hello_retry_request_with_cookie_is_allowed_and_completes ... ok
+test suite::unsolicited_extensions::hello_retry_request_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_certificate_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_certificate_with_solicited_sct_succeeds ... ok
+test suite::unsolicited_extensions::server_certificate_with_unsolicited_sct_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_hello_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_intermediate_certificate_with_unsolicited_extension_fails_with_unsupported_extension ... ok
+test waiting::a_late_answer_goes_on_with_the_handshake ... ok
+test suite::unsolicited_extensions::server_hello_with_pre_shared_key_after_retry_hash_switch_fails_with_unsupported_extension ... ok
+test waiting::a_refusal_that_is_there_at_the_close_is_not_the_failure ... ok
+test waiting::a_ticket_that_is_there_at_the_close_is_no_failure ... ok
+test waiting::an_answer_that_is_there_at_the_close_is_taken ... ok
+test waiting::closing_while_a_message_is_awaited_wakes_the_function ... ok
+test waiting::closing_between_two_tickets_is_no_failure ... ok
+test waiting::closing_while_0_rtt_is_admitted ... ok
+test waiting::closing_while_a_ticket_is_sealed_is_no_failure ... ok
+test waiting::closing_while_the_layers_open_the_first_client_hello ... ok
+test waiting::closing_while_the_layers_open_the_second_client_hello ... ok
+test waiting::closing_while_the_certificate_after_a_request_is_verified ... ok
+test waiting::closing_while_the_certificate_is_verified ... ok
+test waiting::closing_while_the_target_is_selected ... ok
+test waiting::closing_while_the_next_ticket_is_awaited_is_no_failure ... ok
+test waiting::closing_while_the_transcript_is_signed ... ok
+test waiting::closing_while_the_offered_ticket_is_opened ... ok
+
+test result: ok. 145 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/handshake_functions.rs (target/debug/build/kasen_handshake/f45e432545d19b3f/out/handshake_functions-f45e432545d19b3f)
+
+running 145 tests
+test closing::a_connection_that_closes_while_it_is_held_is_not_given_back_again ... ok
+test closing::a_closed_connection_is_not_given_back ... ok
+test closing::closing_during_the_handshake_is_a_failure_not_reported_again ... ok
+test closing::closing_after_the_handshake_is_no_failure ... ok
+test configuration::a_first_message_read_before_does_not_spare_the_initial_window ... ok
+test configuration::a_protocol_configuration_may_refuse ... ok
+test configuration::a_first_message_read_elsewhere_is_a_mistake_until_it_is_there ... ok
+test configuration::a_returned_configuration_shows_the_mistake ... ok
+test configuration::a_client_gives_the_connection_back_until_its_configuration_is_right ... ok
+test configuration::a_server_goes_on_with_a_corrected_configuration ... ok
+test configuration::a_server_gives_the_connection_back_until_its_windows_suffice ... ok
+test configuration::the_windows_hold_the_longest_message_of_each_level ... ok
+test configuration::a_retry_rejects_0_rtt_before_the_second_client_hello ... ok
+test configuration::encrypted_extensions_alone_reject_0_rtt ... ok
+test rustls_peers::client::a_full_handshake_with_a_rustls_server ... ok
+test configuration::the_functions_use_the_connection_in_order ... ok
+test rustls_peers::client::the_client_answers_a_certificate_request_with_an_empty_certificate ... ok
+test rustls_peers::server::a_full_handshake_with_a_rustls_client ... ok
+test rustls_peers::client::the_client_retries_with_the_group_a_rustls_server_asks_for ... ok
+test rustls_peers::client::the_client_resumes_a_rustls_ticket_with_0_rtt ... ok
+test rustls_peers::server::a_rustls_client_resumes_with_0_rtt ... ok
+test rustls_peers::server::a_rustls_client_retries_with_the_group_the_server_asks_for ... ok
+test suite::certificate_context::a_certificate_request_may_carry_server_name ... ok
+test suite::certificate_context::a_certificate_request_with_a_context_fails_with_illegal_parameter ... ok
+test suite::admit_key::admit_early_data_closure_skips_hashing_when_not_called ... ok
+test suite::admit_key::client_hello_key_covers_only_authenticated_prefix_excluding_binders ... ok
+test suite::certificate_context::a_server_certificate_with_a_context_fails_with_illegal_parameter ... ok
+test suite::certificate_schemes::a_selection_is_given_the_schemes_for_the_signatures_in_certificates ... ok
+test suite::early_data_parameters::early_data_accepted_with_changed_suite_fails_with_illegal_parameter ... ok
+test suite::early_data_parameters::early_data_accepted_with_changed_alpn_fails_with_illegal_parameter ... ok
+test suite::failures::a_certificate_for_another_name_fails_with_bad_certificate ... ok
+test suite::early_data_parameters::ordinary_psk_resumption_allows_changed_suite_and_alpn_when_early_data_is_rejected ... ok
+test suite::failures::a_changed_server_finished_fails_with_decrypt_error ... ok
+test suite::failures::a_changed_binder_fails_with_decrypt_error ... ok
+test suite::failures::a_client_hello_of_supported_versions_alone_fails_with_missing_extension ... ok
+test suite::failures::a_changed_signature_fails_with_decrypt_error ... ok
+test suite::failures::a_changed_client_finished_fails_with_decrypt_error ... ok
+test suite::failures::a_client_hello_without_tls_1_3_fails_with_protocol_version ... ok
+test suite::failures::a_client_hello_with_a_session_id_is_a_protocol_violation ... ok
+test suite::failures::a_client_hello_without_transport_parameters_fails_with_missing_extension ... ok
+test suite::failures::a_scheme_that_does_not_fit_the_key_fails_with_illegal_parameter ... ok
+test suite::failures::a_key_update_after_the_handshake_fails_with_unexpected_message ... ok
+test suite::failures::bytes_left_unread_at_a_level_fail_through_the_connection ... ok
+test suite::failures::refused_transport_parameters_fail_through_the_connection ... ok
+test suite::failures::the_version_is_judged_before_the_session_id ... ok
+test suite::failures::a_ticket_with_another_early_data_size_is_a_protocol_violation ... ok
+test suite::failures::without_a_common_application_protocol_the_server_fails ... ok
+test suite::failures::bytes_the_client_leaves_unread_at_a_level_fail_through_the_connection ... ok
+test suite::full_handshake::the_calls_of_both_sides_are_send ... ok
+test suite::full_handshake::a_deciding_server_hands_its_openings_to_the_function_across_a_retry ... ok
+test suite::full_handshake::the_shared_capabilities_of_the_mutex_family_are_send_and_sync ... ok
+test suite::full_handshake::a_full_handshake_agrees_on_every_secret ... ok
+test suite::hostile_client::a_full_handshake_without_signature_algorithms_is_refused ... ok
+test suite::full_handshake::the_first_client_hello_is_read_on_its_own ... ok
+test suite::hostile_client::a_hello_without_supported_groups_or_key_share_is_refused ... ok
+test suite::hostile_client::a_psk_without_key_exchange_modes_is_refused ... ok
+test suite::hostile_client::a_psk_without_psk_dhe_ke_is_not_resumed ... ok
+test suite::full_handshake::a_hello_retry_request_moves_the_key_share ... ok
+test suite::hostile_client::a_second_hello_that_withdraws_the_group_is_refused ... ok
+test suite::hostile_client::a_second_hello_that_withdraws_the_suite_is_refused ... ok
+test suite::hostile_client::a_second_hello_with_a_session_id_is_a_protocol_violation ... ok
+test suite::hostile_client::a_second_hello_with_another_share_besides_the_requested_one_is_refused ... ok
+test suite::hostile_client::a_ticket_of_another_hash_is_not_resumed ... ok
+test suite::hostile_client::a_ticket_of_another_target_is_not_resumed ... ok
+test suite::hostile_client::a_session_id_is_refused_before_the_layers_open_the_second_hello ... ok
+test suite::hostile_client::a_session_past_the_resumption_limit_is_not_resumed ... ok
+test suite::hostile_client::early_data_is_not_admitted_for_a_later_identity ... ok
+test suite::hostile_client::early_data_after_a_retry_is_not_admitted ... ok
+test suite::hostile_client::early_data_is_not_admitted_without_the_extension ... ok
+test suite::hostile_client::the_written_client_hello_is_admitted_without_a_retry ... ok
+test suite::hostile_client::early_data_with_a_stale_ticket_age_is_not_admitted ... ok
+test suite::protocol_offer::a_preselected_protocol_the_client_did_not_offer_fails_with_internal_error ... ok
+test suite::layers_state::hello_layers_carry_custom_state_across_hello_retry_request ... ok
+test suite::hostile_client::another_message_instead_of_finished_is_rejected_from_its_header ... ok
+test suite::post_handshake::a_certificate_request_after_the_handshake_is_a_protocol_violation ... ok
+test suite::protocol_offer::a_second_client_hello_that_withdraws_the_protocol_fails_with_illegal_parameter ... ok
+test suite::resumption::a_ticket_without_0_rtt_resumes_without_offering_it ... ok
+test suite::resumption::a_retry_rejects_0_rtt_but_resumes ... ok
+test suite::resumption::a_ticket_resumes_with_0_rtt_accepted ... ok
+test suite::resumption::the_connection_can_reject_0_rtt ... ok
+test suite::resumption_lifetime::the_server_clamps_custom_ticket_policy_lifetime_to_remaining_resumption_window ... ok
+test suite::resumption_lifetime::clock_rollback_with_zero_resumption_window_or_zero_lifetime_does_not_fail_open_or_emit_tickets ... ok
+test suite::resumption_lifetime::write_next_ticket_skips_zero_lifetime_slot_and_issues_subsequent_valid_slot ... ok
+test suite::resumption_lifetime::continuous_resumption_inherits_authenticated_at_and_stops_at_max_lifetime ... ok
+test suite::resumption_scope::server_rejects_resumption_and_early_data_across_scopes ... ok
+test suite::resumption_scope::the_client_reads_and_stores_tickets_under_separate_scopes ... ok
+test suite::retry_early_data::early_data_accepted_after_a_retry_fails_with_unsupported_extension ... ok
+test suite::resumption_scope::server_binds_newly_issued_tickets_to_negotiated_resumption_scope ... ok
+test suite::resumption_lifetime::unlimited_max_resumption_lifetime_allows_continuous_resumption_past_seven_days ... ok
+test suite::retry_preference::authenticated_retry_updates_group_preference ... ok
+test suite::server_checks::a_checked_client_hello_has_no_session_id ... ok
+test suite::server_checks::a_choice_the_client_did_not_offer_is_refused ... ok
+test suite::scripted_client::a_client_that_does_not_name_psk_dhe_ke_gets_no_tickets ... ok
+test suite::scripted_client::bytes_after_the_clients_finished_fail_through_the_connection ... ok
+test suite::server_checks::a_client_that_offers_protocols_needs_one_selected ... ok
+test suite::server_checks::a_group_the_client_did_not_offer_is_refused ... ok
+test suite::retry_preference::unauthenticated_retry_does_not_update_group_preference ... ok
+test suite::server_checks::a_client_hello_without_what_the_server_requires_is_refused ... ok
+test suite::server_checks::a_second_hello_taken_for_a_first_one_cannot_resume ... ok
+test suite::server_checks::a_selection_after_a_retry_keeps_early_data_out ... ok
+test suite::server_checks::a_server_that_does_not_resume_says_why ... ok
+test suite::server_checks::a_second_hello_keeps_the_selected_protocol ... ok
+test suite::server_checks::early_data_the_ticket_policy_refuses_is_not_admitted ... ok
+test suite::server_checks::early_data_needs_a_ticket_that_allows_it ... ok
+test suite::server_checks::the_anti_replay_key_covers_the_client_hello_without_its_binders ... ok
+test suite::server_checks::verifying_a_resumption_checks_the_offer_itself ... ok
+test suite::server_name::a_client_hello_without_server_name_gets_no_answer_to_it ... ok
+test suite::server_name::a_name_that_the_fallback_serves_is_answered ... ok
+test suite::server_name::a_full_handshake_answers_server_name_and_a_resumed_one_does_not ... ok
+test suite::ticket_full::multi_ticket_random_failure_reports_failed_then_advances_to_issue_next_slot ... ok
+test suite::ticket_full::multi_ticket_table_full_reports_failed_then_continues_remaining_slots ... ok
+test suite::ticket_full::zero_capacity_with_evict_oldest_safely_reports_table_full ... ok
+test suite::ticket_full::full_table_with_default_skip_reports_non_fatal_failure_and_preserves_existing_tickets ... ok
+test suite::ticket_isolation::stored_ticket_detaches_from_received_encrypted_extensions_and_completed_slices ... ok
+test suite::ticket_messages::a_session_at_the_resumption_limit_asks_for_no_ticket ... ok
+test suite::ticket_messages::a_ticket_without_an_age_add_is_skipped_and_reported ... ok
+test suite::ticket_messages::each_ticket_has_its_own_nonce_and_a_fresh_age_add ... ok
+test suite::unsolicited_extensions::encrypted_extensions_with_unsolicited_alpn_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::encrypted_extensions_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::ticket_messages::the_time_to_seal_a_ticket_counts ... ok
+test suite::ticket_full::full_table_with_evict_oldest_evicts_oldest_and_issues_new_ticket ... ok
+test suite::unsolicited_extensions::hello_retry_request_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::hello_retry_request_with_cookie_is_allowed_and_completes ... ok
+test suite::unsolicited_extensions::server_certificate_with_unsolicited_sct_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_certificate_with_solicited_sct_succeeds ... ok
+test suite::unsolicited_extensions::server_certificate_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_hello_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_intermediate_certificate_with_unsolicited_extension_fails_with_unsupported_extension ... ok
+test waiting::a_late_answer_goes_on_with_the_handshake ... ok
+test suite::unsolicited_extensions::server_hello_with_pre_shared_key_after_retry_hash_switch_fails_with_unsupported_extension ... ok
+test waiting::a_refusal_that_is_there_at_the_close_is_not_the_failure ... ok
+test waiting::an_answer_that_is_there_at_the_close_is_taken ... ok
+test waiting::a_ticket_that_is_there_at_the_close_is_no_failure ... ok
+test waiting::closing_while_a_message_is_awaited_wakes_the_function ... ok
+test waiting::closing_between_two_tickets_is_no_failure ... ok
+test waiting::closing_while_the_certificate_after_a_request_is_verified ... ok
+test waiting::closing_while_0_rtt_is_admitted ... ok
+test waiting::closing_while_a_ticket_is_sealed_is_no_failure ... ok
+test waiting::closing_while_the_layers_open_the_first_client_hello ... ok
+test waiting::closing_while_the_certificate_is_verified ... ok
+test waiting::closing_while_the_layers_open_the_second_client_hello ... ok
+test waiting::closing_while_the_next_ticket_is_awaited_is_no_failure ... ok
+test waiting::closing_while_the_target_is_selected ... ok
+test waiting::closing_while_the_offered_ticket_is_opened ... ok
+test waiting::closing_while_the_transcript_is_signed ... ok
+
+test result: ok. 145 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/interop_runner_identity.rs (target/debug/build/kasen_handshake/0f248bf2991f2573/out/interop_runner_identity-0f248bf2991f2573)
+
+running 1 test
+test the_interop_runner_files_make_an_identity_that_signs_for_its_leaf ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/message_collection.rs (target/debug/build/kasen_handshake/2e8bc21d55a4b7b8/out/message_collection-2e8bc21d55a4b7b8)
+
+running 2 tests
+test a_header_alone_does_not_allocate_its_length ... ok
+test a_header_of_another_type_fails_before_its_body ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rfc8448_messages.rs (target/debug/build/kasen_handshake/8e8aedc10c4cb4c2/out/rfc8448_messages-8e8aedc10c4cb4c2)
+
+running 12 tests
+test certificate_verifies ... ok
+test certificates ... ok
+test certificate_request ... ok
+test client_hello_fields ... ok
+test client_hello_binders ... ok
+test encrypted_extensions ... ok
+test finished_messages ... ok
+test message_hash ... ok
+test client_hellos ... ok
+test new_session_ticket ... ok
+test server_hellos ... ok
+test server_hello_fields ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+ok
+== test --all-features
+    Finished `test` profile [unoptimized] target(s) in 0.06s
+     Running unittests src/lib.rs (target/debug/build/kasen_handshake/5d1829d0ee5705ef/out/kasen_handshake-5d1829d0ee5705ef)
+
+running 149 tests
+test cipher_suite::tests::suites_map_to_their_hash_and_aead ... ok
+test cipher_suite::tests::a_suite_is_supported_with_its_hash_and_a_named_aead ... ok
+test client::offering::tests::a_retry_moves_the_key_share_for_that_target ... ok
+test client::offering::tests::the_offer_holds_what_the_backend_supports ... ok
+test client::checks::tests::each_failure_of_a_check_calls_for_its_alert ... ok
+test client::offering::tests::key_shares_are_of_listed_groups ... ok
+test client::tests::a_target_is_a_lowercase_host_name ... ok
+test client::offering::tests::without_a_supported_key_share_group_the_first_group_carries_one ... ok
+test client::tests::a_trailing_dot_is_not_part_of_the_target ... ok
+test client::ticket::tests::a_ticket_is_taken_once_and_only_for_its_target ... ok
+test client::ticket::tests::a_ticket_past_its_lifetime_or_the_maximum_age_is_dropped ... ok
+test client::ticket::tests::clock_rollback_does_not_fail_open_with_zero_lifetime_or_zero_resumption_window ... ok
+test client::ticket::tests::the_obfuscated_ticket_age_adds_ticket_age_add ... ok
+test client::ticket::tests::each_target_keeps_its_newest_tickets ... ok
+test client::ticket::tests::tickets_past_max_resumption_lifetime_are_dropped_unless_unlimited ... ok
+test client::ticket::tests::tickets_under_same_target_are_isolated_by_resumption_scope ... ok
+test clock::tests::a_manual_clock_moves_when_told ... ok
+test clock::tests::elapsed_is_none_backwards ... ok
+test clock::tests::the_system_clock_is_past_the_epoch ... ok
+test clock::tests::an_overflowing_advance_leaves_the_clock_unchanged ... ok
+test code_point::tests::lists_must_hold_whole_code_points ... ok
+test code_point::tests::construction_checks_the_count ... ok
+test extension::tests::seen_rejects_duplicates_and_handles_many_distinct_types ... ok
+test message::certificate::tests::a_raw_public_key_is_one_entry_at_most ... ok
+test message::certificate::tests::entries_keep_their_extensions ... ok
+test message::certificate::tests::entry_rules ... ok
+test message::certificate_request::tests::a_request_is_not_built_without_signature_algorithms ... ok
+test message::certificate_request::tests::a_request_may_carry_server_name ... ok
+test extension::key_share::tests::duplicate_groups_are_rejected_and_many_distinct_groups_succeed ... ok
+test message::certificate_request::tests::request_rules ... ok
+test message::certificate_verify::tests::the_signature_fills_the_body ... ok
+test message::client_hello::tests::a_hello_of_an_earlier_version_is_a_protocol_version_error ... ok
+test message::client_hello::tests::a_minimal_hello_reads_and_writes_back ... ok
+test message::client_hello::tests::a_short_body_and_excess_bytes_are_decode_errors ... ok
+test message::client_hello::tests::a_type_may_appear_once ... ok
+test message::client_hello::tests::an_extension_block_may_be_7_bytes ... ok
+test message::client_hello::tests::another_message_type_is_unexpected ... ok
+test message::client_hello::tests::construction_checks_the_block ... ok
+test message::client_hello::tests::extension_data_is_checked ... ok
+test message::client_hello::tests::field_rules ... ok
+test message::client_hello::tests::opaque_and_unknown_extensions_are_kept ... ok
+test message::client_hello::tests::pre_shared_key_must_be_last ... ok
+test message::encrypted_extensions::tests::a_client_extension_is_not_allowed ... ok
+test message::encrypted_extensions::tests::server_extensions_read_and_write_back ... ok
+test extension::tests::block_reader_accepts_many_distinct_extensions_and_rejects_duplicate ... ok
+test message::encrypted_extensions::tests::server_name_is_empty ... ok
+test message::encrypted_extensions::tests::the_selected_protocol_is_one_name ... ok
+test message::new_session_ticket::tests::a_lifetime_above_seven_days_reads_as_seven_days ... ok
+test message::finished::tests::verify_data_is_as_long_as_the_hash ... ok
+test message::new_session_ticket::tests::ticket_rules ... ok
+test message::server_hello::tests::a_broken_block_after_a_refused_extension_is_a_block_error ... ok
+test message::server_hello::tests::a_legacy_version_other_than_tls_1_2_is_a_protocol_version_error ... ok
+test message::new_session_ticket::tests::an_extension_block_may_be_65535_bytes ... ok
+test message::server_hello::tests::a_server_hello_of_an_earlier_version_is_a_protocol_version_error ... ok
+test message::server_hello::tests::a_short_retry_block_is_a_decode_error ... ok
+test message::server_hello::tests::a_tls_1_3_server_hello_may_not_carry_protocol_names ... ok
+test message::server_hello::tests::construction_rejects_the_retry_random ... ok
+test message::server_hello::tests::each_message_allows_its_extensions ... ok
+test message::server_hello::tests::the_random_tells_a_retry_apart ... ok
+test message::server_hello::tests::field_rules ... ok
+test message::tests::a_length_above_the_limit_fails_before_the_body ... ok
+test message::tests::a_message_is_collected_across_waits ... ok
+test message::tests::a_stream_that_ends_within_a_message_is_a_decode_error ... ok
+test message::tests::extension_subset_follow_the_table ... ok
+test message::tests::finished_is_limited_by_the_hash ... ok
+test message::tests::limits_default_and_are_bounded ... ok
+test message::tests::structured_extensions_are_the_allowed_ones_with_a_structure ... ok
+test message::tests::a_long_body_is_collected_as_it_grows ... ok
+test message::tests::the_public_reader_receives_every_carried_type ... ok
+test message::tests::types_quic_does_not_carry_are_unexpected ... ok
+test schedule::tests::a_traffic_secret_is_as_long_as_its_hash ... ok
+test schedule::tests::client::a_declined_psk_leaves_the_early_secret_without_it ... ok
+test schedule::tests::client::a_client_accepts_only_the_psk_it_offered ... ok
+test schedule::tests::client::s3_client ... ok
+test schedule::tests::client::s3_client_checks_the_signature ... ok
+test schedule::tests::client::s4_client ... ok
+test schedule::tests::labels_and_nonces_are_bounded ... ok
+test schedule::tests::client::s5_client ... ok
+test schedule::tests::s3_server ... ok
+test schedule::tests::s3_server_rejects_another_finished ... ok
+test schedule::tests::s4_server_checks_the_binder ... ok
+test schedule::tests::s4_server ... ok
+test schedule::tests::s5_server ... ok
+test server::choice::tests::a_shared_group_avoids_a_retry ... ok
+test server::choice::tests::nothing_in_common_fails ... ok
+test server::choice::tests::the_offer_of_a_client_hello ... ok
+test server::choice::tests::the_table_order_wins_over_the_clients ... ok
+test server::identity::tests::a_pem_chain_keeps_the_certificates_in_order_and_skips_other_sections ... ok
+test server::identity::tests::a_pem_chain_without_certificates_or_with_bad_base64_fails ... ok
+test server::identity::tests::a_scheme_the_client_did_not_offer_or_pkcs1_is_not_used ... ok
+test server::identity::tests::the_keys_first_offered_scheme_signs ... ok
+test server::layers::tests::accepted_hello_decode_and_from_first_preserve_message_and_state ... ok
+test server::layers::tests::preopened_layers_hand_the_first_opening_over_and_open_the_second ... ok
+test server::peer::tests::no_certificate_is_asked_for ... ok
+test server::layers::tests::the_hello_passes_through_as_it_came ... ok
+test server::targets::tests::a_name_inserted_with_a_trailing_dot_is_served_without_it ... ok
+test server::targets::tests::a_preselected_target_is_handed_over_for_any_client_hello ... ok
+test server::targets::tests::the_name_picks_the_target_and_its_protocol ... ok
+test server::targets::tests::an_unknown_or_missing_name_takes_the_fallback ... ok
+test server::targets::tests::without_a_common_protocol_selection_fails ... ok
+test message::tests::a_long_message_is_collected_across_waits ... ok
+test server::ticket::tests::a_full_table_refuses_until_tickets_expire ... ok
+test server::ticket::tests::a_full_table_sweeps_every_expired_entry_and_no_other ... ok
+test server::ticket::tests::a_lifetime_past_the_range_of_time_does_not_expire ... ok
+test server::ticket::tests::a_ticket_admits_early_data_once ... ok
+test client::checks::new_session_ticket::tests::stored_ticket_copies_bytes_out_of_received_message_buffers ... ok
+test server::ticket::tests::a_sweep_uses_the_window_of_the_sealing_table ... ok
+test server::ticket::tests::a_ticket_without_early_data_does_not_admit_it ... ok
+test server::ticket::tests::an_offered_ticket_opens_with_its_psk_and_state ... ok
+test server::ticket::tests::an_expired_ticket_does_not_open ... ok
+test server::ticket::tests::each_connection_gets_the_configured_number_of_tickets ... ok
+test server::ticket::tests::entries_removed_by_admitting_or_opening_leave_no_index_behind ... ok
+test server::ticket::tests::eviction_takes_entries_in_the_order_they_were_issued ... ok
+test server::ticket::tests::evict_oldest_replaces_oldest_entry_and_handles_zero_capacity ... ok
+test server::ticket::tests::max_resumption_lifetime_clamps_ticket_lifetime_and_stops_past_window ... ok
+test server::ticket::tests::resumption_alone_does_not_spend_a_ticket ... ok
+test server::ticket::tests::table_opened_does_not_evaluate_hello_key_closure ... ok
+test server::ticket::tests::zero_lifetime_and_rollback_with_zero_window_do_not_fail_open_or_evict ... ok
+test verify::der::tests::integers_are_read_in_their_shortest_form_only ... ok
+test verify::der::tests::a_boolean_is_one_octet_of_zeros_or_ones ... ok
+test verify::der::tests::lengths_short_and_long_round_trip ... ok
+test verify::der::tests::malformed_elements_fail ... ok
+test verify::der::tests::times_read_in_both_forms ... ok
+test verify::public_key::tests::a_key_with_a_longer_length_than_needed_is_malformed ... ok
+test verify::public_key::tests::other_keys_are_rejected ... ok
+test verify::public_key::tests::an_ecdsa_key_parses_with_its_curve ... ok
+test verify::public_key::tests::rsa_and_ed25519_keys_parse ... ok
+test verify::tests::a_log_key_must_be_p256_or_rsa ... ok
+test verify::tests::a_long_validity_needs_three_scts ... ok
+test verify::tests::an_expired_certificate_fails ... ok
+test verify::tests::a_distrusted_key_fails_wherever_it_is ... ok
+test verify::tests::a_stale_log_list_fails_closed_by_default ... ok
+test verify::tests::an_unknown_root_fails ... ok
+test verify::tests::another_name_fails ... ok
+test verify::tests::an_sct_counts_only_with_its_signature ... ok
+test verify::tests::an_sct_from_a_log_retired_before_it_does_not_count ... ok
+test verify::tests::log_creation_requires_sha256_support ... ok
+test verify::tests::the_ids_of_the_logs_are_those_of_the_list ... ok
+test verify::tests::the_scts_come_from_two_operators_at_least ... ok
+test verify::tests::the_chain_verifies_with_its_embedded_scts ... ok
+test verify::transparency::tests::a_serial_number_is_read_in_its_shortest_form_only ... ok
+test verify::transparency::tests::a_signature_is_whole_octets ... ok
+test verify::transparency::tests::the_critical_field_of_the_sct_list_is_a_boolean ... ok
+test verify::transparency::tests::the_signature_algorithm_is_the_one_in_the_tbs_certificate ... ok
+test verify::tests::the_verifier_as_a_capability ... ok
+test verify::transparency::tests::the_signature_ends_a_certificate ... ok
+test verify::transparency::tests::the_version_is_one_that_the_fields_allow ... ok
+test verify::tests::local_transparency_failures_call_for_internal_error_and_peer_failures_for_bad_certificate ... ok
+test verify::der::tests::lengths_are_read_in_their_shortest_form_only ... ok
+
+test result: ok. 149 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests/client_checks.rs (target/debug/build/kasen_handshake/bc21dfaa0f407636/out/client_checks-bc21dfaa0f407636)
+
+running 12 tests
+test a_retry_request_without_supported_versions_misses_an_extension ... ok
+test a_retry_request_that_changes_nothing_it_may_is_refused ... ok
+test a_checked_retry_request_says_what_it_asks_for ... ok
+test a_certificate_verify_of_an_unoffered_scheme_is_refused ... ok
+test a_ticket_of_lifetime_zero_is_discarded ... ok
+test a_server_hello_that_does_not_fit_the_offer_is_refused ... ok
+test an_empty_server_certificate_is_a_decode_error ... ok
+test a_ticket_too_long_for_a_client_hello_is_discarded ... ok
+test an_expired_ticket_is_not_offered ... ok
+test early_data_needs_the_protocol_of_the_ticket_and_the_caller ... ok
+test the_reply_after_a_retry_keeps_to_the_retry ... ok
+test encrypted_extensions_that_do_not_fit_are_refused ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/external_handshake.rs (target/debug/build/kasen_handshake/47c6f549bcaa7e5d/out/external_handshake-47c6f549bcaa7e5d)
+
+running 145 tests
+test closing::a_closed_connection_is_not_given_back ... ok
+test closing::a_connection_that_closes_while_it_is_held_is_not_given_back_again ... ok
+test closing::closing_during_the_handshake_is_a_failure_not_reported_again ... ok
+test closing::closing_after_the_handshake_is_no_failure ... ok
+test configuration::a_first_message_read_before_does_not_spare_the_initial_window ... ok
+test configuration::a_protocol_configuration_may_refuse ... ok
+test configuration::a_returned_configuration_shows_the_mistake ... ok
+test configuration::a_client_gives_the_connection_back_until_its_configuration_is_right ... ok
+test configuration::a_first_message_read_elsewhere_is_a_mistake_until_it_is_there ... ok
+test configuration::a_server_gives_the_connection_back_until_its_windows_suffice ... ok
+test configuration::a_server_goes_on_with_a_corrected_configuration ... ok
+test configuration::the_windows_hold_the_longest_message_of_each_level ... ok
+test configuration::a_retry_rejects_0_rtt_before_the_second_client_hello ... ok
+test configuration::encrypted_extensions_alone_reject_0_rtt ... ok
+test configuration::the_functions_use_the_connection_in_order ... ok
+test rustls_peers::client::a_full_handshake_with_a_rustls_server ... ok
+test rustls_peers::client::the_client_answers_a_certificate_request_with_an_empty_certificate ... ok
+test rustls_peers::server::a_full_handshake_with_a_rustls_client ... ok
+test rustls_peers::client::the_client_retries_with_the_group_a_rustls_server_asks_for ... ok
+test rustls_peers::client::the_client_resumes_a_rustls_ticket_with_0_rtt ... ok
+test rustls_peers::server::a_rustls_client_resumes_with_0_rtt ... ok
+test rustls_peers::server::a_rustls_client_retries_with_the_group_the_server_asks_for ... ok
+test suite::certificate_context::a_certificate_request_may_carry_server_name ... ok
+test suite::admit_key::client_hello_key_covers_only_authenticated_prefix_excluding_binders ... ok
+test suite::certificate_context::a_certificate_request_with_a_context_fails_with_illegal_parameter ... ok
+test suite::admit_key::admit_early_data_closure_skips_hashing_when_not_called ... ok
+test suite::certificate_context::a_server_certificate_with_a_context_fails_with_illegal_parameter ... ok
+test suite::certificate_schemes::a_selection_is_given_the_schemes_for_the_signatures_in_certificates ... ok
+test suite::early_data_parameters::early_data_accepted_with_changed_alpn_fails_with_illegal_parameter ... ok
+test suite::early_data_parameters::early_data_accepted_with_changed_suite_fails_with_illegal_parameter ... ok
+test suite::failures::a_certificate_for_another_name_fails_with_bad_certificate ... ok
+test suite::early_data_parameters::ordinary_psk_resumption_allows_changed_suite_and_alpn_when_early_data_is_rejected ... ok
+test suite::failures::a_changed_client_finished_fails_with_decrypt_error ... ok
+test suite::failures::a_changed_server_finished_fails_with_decrypt_error ... ok
+test suite::failures::a_changed_signature_fails_with_decrypt_error ... ok
+test suite::failures::a_changed_binder_fails_with_decrypt_error ... ok
+test suite::failures::a_client_hello_of_supported_versions_alone_fails_with_missing_extension ... ok
+test suite::failures::a_client_hello_with_a_session_id_is_a_protocol_violation ... ok
+test suite::failures::a_client_hello_without_tls_1_3_fails_with_protocol_version ... ok
+test suite::failures::a_client_hello_without_transport_parameters_fails_with_missing_extension ... ok
+test suite::failures::a_scheme_that_does_not_fit_the_key_fails_with_illegal_parameter ... ok
+test suite::failures::a_key_update_after_the_handshake_fails_with_unexpected_message ... ok
+test suite::failures::refused_transport_parameters_fail_through_the_connection ... ok
+test suite::failures::bytes_left_unread_at_a_level_fail_through_the_connection ... ok
+test suite::failures::the_version_is_judged_before_the_session_id ... ok
+test suite::failures::a_ticket_with_another_early_data_size_is_a_protocol_violation ... ok
+test suite::failures::without_a_common_application_protocol_the_server_fails ... ok
+test suite::failures::bytes_the_client_leaves_unread_at_a_level_fail_through_the_connection ... ok
+test suite::full_handshake::the_calls_of_both_sides_are_send ... ok
+test suite::full_handshake::a_deciding_server_hands_its_openings_to_the_function_across_a_retry ... ok
+test suite::full_handshake::a_full_handshake_agrees_on_every_secret ... ok
+test suite::full_handshake::the_shared_capabilities_of_the_mutex_family_are_send_and_sync ... ok
+test suite::full_handshake::the_first_client_hello_is_read_on_its_own ... ok
+test suite::hostile_client::a_full_handshake_without_signature_algorithms_is_refused ... ok
+test suite::hostile_client::a_hello_without_supported_groups_or_key_share_is_refused ... ok
+test suite::hostile_client::a_psk_without_key_exchange_modes_is_refused ... ok
+test suite::full_handshake::a_hello_retry_request_moves_the_key_share ... ok
+test suite::hostile_client::a_psk_without_psk_dhe_ke_is_not_resumed ... ok
+test suite::hostile_client::a_second_hello_that_withdraws_the_group_is_refused ... ok
+test suite::hostile_client::a_second_hello_that_withdraws_the_suite_is_refused ... ok
+test suite::hostile_client::a_second_hello_with_a_session_id_is_a_protocol_violation ... ok
+test suite::hostile_client::a_second_hello_with_another_share_besides_the_requested_one_is_refused ... ok
+test suite::hostile_client::a_session_id_is_refused_before_the_layers_open_the_second_hello ... ok
+test suite::hostile_client::a_session_past_the_resumption_limit_is_not_resumed ... ok
+test suite::hostile_client::a_ticket_of_another_hash_is_not_resumed ... ok
+test suite::hostile_client::a_ticket_of_another_target_is_not_resumed ... ok
+test suite::hostile_client::early_data_is_not_admitted_for_a_later_identity ... ok
+test suite::hostile_client::early_data_is_not_admitted_without_the_extension ... ok
+test suite::hostile_client::early_data_after_a_retry_is_not_admitted ... ok
+test suite::hostile_client::the_written_client_hello_is_admitted_without_a_retry ... ok
+test suite::hostile_client::early_data_with_a_stale_ticket_age_is_not_admitted ... ok
+test suite::protocol_offer::a_preselected_protocol_the_client_did_not_offer_fails_with_internal_error ... ok
+test suite::layers_state::hello_layers_carry_custom_state_across_hello_retry_request ... ok
+test suite::post_handshake::a_certificate_request_after_the_handshake_is_a_protocol_violation ... ok
+test suite::protocol_offer::a_second_client_hello_that_withdraws_the_protocol_fails_with_illegal_parameter ... ok
+test suite::hostile_client::another_message_instead_of_finished_is_rejected_from_its_header ... ok
+test suite::resumption::a_ticket_without_0_rtt_resumes_without_offering_it ... ok
+test suite::resumption::the_connection_can_reject_0_rtt ... ok
+test suite::resumption::a_retry_rejects_0_rtt_but_resumes ... ok
+test suite::resumption::a_ticket_resumes_with_0_rtt_accepted ... ok
+test suite::resumption_lifetime::the_server_clamps_custom_ticket_policy_lifetime_to_remaining_resumption_window ... ok
+test suite::resumption_lifetime::write_next_ticket_skips_zero_lifetime_slot_and_issues_subsequent_valid_slot ... ok
+test suite::resumption_lifetime::clock_rollback_with_zero_resumption_window_or_zero_lifetime_does_not_fail_open_or_emit_tickets ... ok
+test suite::resumption_lifetime::continuous_resumption_inherits_authenticated_at_and_stops_at_max_lifetime ... ok
+test suite::resumption_scope::server_rejects_resumption_and_early_data_across_scopes ... ok
+test suite::retry_early_data::early_data_accepted_after_a_retry_fails_with_unsupported_extension ... ok
+test suite::resumption_scope::the_client_reads_and_stores_tickets_under_separate_scopes ... ok
+test suite::resumption_scope::server_binds_newly_issued_tickets_to_negotiated_resumption_scope ... ok
+test suite::resumption_lifetime::unlimited_max_resumption_lifetime_allows_continuous_resumption_past_seven_days ... ok
+test suite::retry_preference::authenticated_retry_updates_group_preference ... ok
+test suite::server_checks::a_checked_client_hello_has_no_session_id ... ok
+test suite::retry_preference::unauthenticated_retry_does_not_update_group_preference ... ok
+test suite::scripted_client::a_client_that_does_not_name_psk_dhe_ke_gets_no_tickets ... ok
+test suite::server_checks::a_choice_the_client_did_not_offer_is_refused ... ok
+test suite::scripted_client::bytes_after_the_clients_finished_fail_through_the_connection ... ok
+test suite::server_checks::a_group_the_client_did_not_offer_is_refused ... ok
+test suite::server_checks::a_client_that_offers_protocols_needs_one_selected ... ok
+test suite::server_checks::a_second_hello_taken_for_a_first_one_cannot_resume ... ok
+test suite::server_checks::a_client_hello_without_what_the_server_requires_is_refused ... ok
+test suite::server_checks::a_selection_after_a_retry_keeps_early_data_out ... ok
+test suite::server_checks::a_second_hello_keeps_the_selected_protocol ... ok
+test suite::server_checks::early_data_needs_a_ticket_that_allows_it ... ok
+test suite::server_checks::a_server_that_does_not_resume_says_why ... ok
+test suite::server_checks::early_data_the_ticket_policy_refuses_is_not_admitted ... ok
+test suite::server_checks::the_anti_replay_key_covers_the_client_hello_without_its_binders ... ok
+test suite::server_checks::verifying_a_resumption_checks_the_offer_itself ... ok
+test suite::server_name::a_client_hello_without_server_name_gets_no_answer_to_it ... ok
+test suite::server_name::a_name_that_the_fallback_serves_is_answered ... ok
+test suite::server_name::a_full_handshake_answers_server_name_and_a_resumed_one_does_not ... ok
+test suite::ticket_full::multi_ticket_random_failure_reports_failed_then_advances_to_issue_next_slot ... ok
+test suite::ticket_full::full_table_with_default_skip_reports_non_fatal_failure_and_preserves_existing_tickets ... ok
+test suite::ticket_full::multi_ticket_table_full_reports_failed_then_continues_remaining_slots ... ok
+test suite::ticket_full::zero_capacity_with_evict_oldest_safely_reports_table_full ... ok
+test suite::ticket_isolation::stored_ticket_detaches_from_received_encrypted_extensions_and_completed_slices ... ok
+test suite::ticket_messages::a_session_at_the_resumption_limit_asks_for_no_ticket ... ok
+test suite::ticket_messages::a_ticket_without_an_age_add_is_skipped_and_reported ... ok
+test suite::ticket_messages::the_time_to_seal_a_ticket_counts ... ok
+test suite::ticket_messages::each_ticket_has_its_own_nonce_and_a_fresh_age_add ... ok
+test suite::ticket_full::full_table_with_evict_oldest_evicts_oldest_and_issues_new_ticket ... ok
+test suite::unsolicited_extensions::encrypted_extensions_with_unsolicited_alpn_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::encrypted_extensions_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::hello_retry_request_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::hello_retry_request_with_cookie_is_allowed_and_completes ... ok
+test suite::unsolicited_extensions::server_certificate_with_solicited_sct_succeeds ... ok
+test suite::unsolicited_extensions::server_certificate_with_unsolicited_sct_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_certificate_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_hello_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_intermediate_certificate_with_unsolicited_extension_fails_with_unsupported_extension ... ok
+test waiting::a_late_answer_goes_on_with_the_handshake ... ok
+test suite::unsolicited_extensions::server_hello_with_pre_shared_key_after_retry_hash_switch_fails_with_unsupported_extension ... ok
+test waiting::a_refusal_that_is_there_at_the_close_is_not_the_failure ... ok
+test waiting::a_ticket_that_is_there_at_the_close_is_no_failure ... ok
+test waiting::an_answer_that_is_there_at_the_close_is_taken ... ok
+test waiting::closing_while_a_message_is_awaited_wakes_the_function ... ok
+test waiting::closing_between_two_tickets_is_no_failure ... ok
+test waiting::closing_while_a_ticket_is_sealed_is_no_failure ... ok
+test waiting::closing_while_the_certificate_after_a_request_is_verified ... ok
+test waiting::closing_while_0_rtt_is_admitted ... ok
+test waiting::closing_while_the_certificate_is_verified ... ok
+test waiting::closing_while_the_layers_open_the_first_client_hello ... ok
+test waiting::closing_while_the_target_is_selected ... ok
+test waiting::closing_while_the_layers_open_the_second_client_hello ... ok
+test waiting::closing_while_the_next_ticket_is_awaited_is_no_failure ... ok
+test waiting::closing_while_the_offered_ticket_is_opened ... ok
+test waiting::closing_while_the_transcript_is_signed ... ok
+
+test result: ok. 145 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/handshake_functions.rs (target/debug/build/kasen_handshake/f45e432545d19b3f/out/handshake_functions-f45e432545d19b3f)
+
+running 145 tests
+test closing::a_connection_that_closes_while_it_is_held_is_not_given_back_again ... ok
+test closing::a_closed_connection_is_not_given_back ... ok
+test closing::closing_during_the_handshake_is_a_failure_not_reported_again ... ok
+test closing::closing_after_the_handshake_is_no_failure ... ok
+test configuration::a_first_message_read_before_does_not_spare_the_initial_window ... ok
+test configuration::a_first_message_read_elsewhere_is_a_mistake_until_it_is_there ... ok
+test configuration::a_protocol_configuration_may_refuse ... ok
+test configuration::a_returned_configuration_shows_the_mistake ... ok
+test configuration::a_client_gives_the_connection_back_until_its_configuration_is_right ... ok
+test configuration::a_server_gives_the_connection_back_until_its_windows_suffice ... ok
+test configuration::a_server_goes_on_with_a_corrected_configuration ... ok
+test configuration::the_windows_hold_the_longest_message_of_each_level ... ok
+test configuration::encrypted_extensions_alone_reject_0_rtt ... ok
+test configuration::a_retry_rejects_0_rtt_before_the_second_client_hello ... ok
+test rustls_peers::client::a_full_handshake_with_a_rustls_server ... ok
+test configuration::the_functions_use_the_connection_in_order ... ok
+test rustls_peers::client::the_client_answers_a_certificate_request_with_an_empty_certificate ... ok
+test rustls_peers::client::the_client_retries_with_the_group_a_rustls_server_asks_for ... ok
+test rustls_peers::client::the_client_resumes_a_rustls_ticket_with_0_rtt ... ok
+test rustls_peers::server::a_full_handshake_with_a_rustls_client ... ok
+test rustls_peers::server::a_rustls_client_resumes_with_0_rtt ... ok
+test rustls_peers::server::a_rustls_client_retries_with_the_group_the_server_asks_for ... ok
+test suite::admit_key::client_hello_key_covers_only_authenticated_prefix_excluding_binders ... ok
+test suite::certificate_context::a_certificate_request_with_a_context_fails_with_illegal_parameter ... ok
+test suite::certificate_context::a_certificate_request_may_carry_server_name ... ok
+test suite::admit_key::admit_early_data_closure_skips_hashing_when_not_called ... ok
+test suite::certificate_context::a_server_certificate_with_a_context_fails_with_illegal_parameter ... ok
+test suite::certificate_schemes::a_selection_is_given_the_schemes_for_the_signatures_in_certificates ... ok
+test suite::early_data_parameters::early_data_accepted_with_changed_suite_fails_with_illegal_parameter ... ok
+test suite::early_data_parameters::early_data_accepted_with_changed_alpn_fails_with_illegal_parameter ... ok
+test suite::failures::a_certificate_for_another_name_fails_with_bad_certificate ... ok
+test suite::failures::a_changed_client_finished_fails_with_decrypt_error ... ok
+test suite::early_data_parameters::ordinary_psk_resumption_allows_changed_suite_and_alpn_when_early_data_is_rejected ... ok
+test suite::failures::a_changed_binder_fails_with_decrypt_error ... ok
+test suite::failures::a_changed_server_finished_fails_with_decrypt_error ... ok
+test suite::failures::a_client_hello_of_supported_versions_alone_fails_with_missing_extension ... ok
+test suite::failures::a_changed_signature_fails_with_decrypt_error ... ok
+test suite::failures::a_client_hello_with_a_session_id_is_a_protocol_violation ... ok
+test suite::failures::a_client_hello_without_transport_parameters_fails_with_missing_extension ... ok
+test suite::failures::a_client_hello_without_tls_1_3_fails_with_protocol_version ... ok
+test suite::failures::a_scheme_that_does_not_fit_the_key_fails_with_illegal_parameter ... ok
+test suite::failures::a_key_update_after_the_handshake_fails_with_unexpected_message ... ok
+test suite::failures::refused_transport_parameters_fail_through_the_connection ... ok
+test suite::failures::bytes_left_unread_at_a_level_fail_through_the_connection ... ok
+test suite::failures::the_version_is_judged_before_the_session_id ... ok
+test suite::failures::without_a_common_application_protocol_the_server_fails ... ok
+test suite::failures::bytes_the_client_leaves_unread_at_a_level_fail_through_the_connection ... ok
+test suite::full_handshake::a_full_handshake_agrees_on_every_secret ... ok
+test suite::full_handshake::a_deciding_server_hands_its_openings_to_the_function_across_a_retry ... ok
+test suite::full_handshake::the_calls_of_both_sides_are_send ... ok
+test suite::full_handshake::the_shared_capabilities_of_the_mutex_family_are_send_and_sync ... ok
+test suite::failures::a_ticket_with_another_early_data_size_is_a_protocol_violation ... ok
+test suite::hostile_client::a_full_handshake_without_signature_algorithms_is_refused ... ok
+test suite::hostile_client::a_hello_without_supported_groups_or_key_share_is_refused ... ok
+test suite::full_handshake::the_first_client_hello_is_read_on_its_own ... ok
+test suite::full_handshake::a_hello_retry_request_moves_the_key_share ... ok
+test suite::hostile_client::a_psk_without_key_exchange_modes_is_refused ... ok
+test suite::hostile_client::a_psk_without_psk_dhe_ke_is_not_resumed ... ok
+test suite::hostile_client::a_second_hello_that_withdraws_the_suite_is_refused ... ok
+test suite::hostile_client::a_second_hello_with_another_share_besides_the_requested_one_is_refused ... ok
+test suite::hostile_client::a_second_hello_with_a_session_id_is_a_protocol_violation ... ok
+test suite::hostile_client::a_second_hello_that_withdraws_the_group_is_refused ... ok
+test suite::hostile_client::a_ticket_of_another_hash_is_not_resumed ... ok
+test suite::hostile_client::a_ticket_of_another_target_is_not_resumed ... ok
+test suite::hostile_client::a_session_id_is_refused_before_the_layers_open_the_second_hello ... ok
+test suite::hostile_client::a_session_past_the_resumption_limit_is_not_resumed ... ok
+test suite::hostile_client::early_data_after_a_retry_is_not_admitted ... ok
+test suite::hostile_client::early_data_is_not_admitted_for_a_later_identity ... ok
+test suite::hostile_client::early_data_is_not_admitted_without_the_extension ... ok
+test suite::hostile_client::the_written_client_hello_is_admitted_without_a_retry ... ok
+test suite::hostile_client::early_data_with_a_stale_ticket_age_is_not_admitted ... ok
+test suite::protocol_offer::a_preselected_protocol_the_client_did_not_offer_fails_with_internal_error ... ok
+test suite::protocol_offer::a_second_client_hello_that_withdraws_the_protocol_fails_with_illegal_parameter ... ok
+test suite::layers_state::hello_layers_carry_custom_state_across_hello_retry_request ... ok
+test suite::post_handshake::a_certificate_request_after_the_handshake_is_a_protocol_violation ... ok
+test suite::hostile_client::another_message_instead_of_finished_is_rejected_from_its_header ... ok
+test suite::resumption::a_ticket_without_0_rtt_resumes_without_offering_it ... ok
+test suite::resumption::a_retry_rejects_0_rtt_but_resumes ... ok
+test suite::resumption::a_ticket_resumes_with_0_rtt_accepted ... ok
+test suite::resumption::the_connection_can_reject_0_rtt ... ok
+test suite::resumption_lifetime::the_server_clamps_custom_ticket_policy_lifetime_to_remaining_resumption_window ... ok
+test suite::resumption_lifetime::clock_rollback_with_zero_resumption_window_or_zero_lifetime_does_not_fail_open_or_emit_tickets ... ok
+test suite::resumption_lifetime::write_next_ticket_skips_zero_lifetime_slot_and_issues_subsequent_valid_slot ... ok
+test suite::resumption_lifetime::continuous_resumption_inherits_authenticated_at_and_stops_at_max_lifetime ... ok
+test suite::resumption_scope::server_rejects_resumption_and_early_data_across_scopes ... ok
+test suite::retry_early_data::early_data_accepted_after_a_retry_fails_with_unsupported_extension ... ok
+test suite::resumption_scope::the_client_reads_and_stores_tickets_under_separate_scopes ... ok
+test suite::resumption_scope::server_binds_newly_issued_tickets_to_negotiated_resumption_scope ... ok
+test suite::resumption_lifetime::unlimited_max_resumption_lifetime_allows_continuous_resumption_past_seven_days ... ok
+test suite::retry_preference::authenticated_retry_updates_group_preference ... ok
+test suite::server_checks::a_checked_client_hello_has_no_session_id ... ok
+test suite::server_checks::a_choice_the_client_did_not_offer_is_refused ... ok
+test suite::retry_preference::unauthenticated_retry_does_not_update_group_preference ... ok
+test suite::scripted_client::a_client_that_does_not_name_psk_dhe_ke_gets_no_tickets ... ok
+test suite::scripted_client::bytes_after_the_clients_finished_fail_through_the_connection ... ok
+test suite::server_checks::a_group_the_client_did_not_offer_is_refused ... ok
+test suite::server_checks::a_client_that_offers_protocols_needs_one_selected ... ok
+test suite::server_checks::a_client_hello_without_what_the_server_requires_is_refused ... ok
+test suite::server_checks::a_second_hello_taken_for_a_first_one_cannot_resume ... ok
+test suite::server_checks::a_server_that_does_not_resume_says_why ... ok
+test suite::server_checks::early_data_the_ticket_policy_refuses_is_not_admitted ... ok
+test suite::server_checks::early_data_needs_a_ticket_that_allows_it ... ok
+test suite::server_checks::a_second_hello_keeps_the_selected_protocol ... ok
+test suite::server_checks::a_selection_after_a_retry_keeps_early_data_out ... ok
+test suite::server_checks::the_anti_replay_key_covers_the_client_hello_without_its_binders ... ok
+test suite::server_checks::verifying_a_resumption_checks_the_offer_itself ... ok
+test suite::server_name::a_client_hello_without_server_name_gets_no_answer_to_it ... ok
+test suite::server_name::a_name_that_the_fallback_serves_is_answered ... ok
+test suite::server_name::a_full_handshake_answers_server_name_and_a_resumed_one_does_not ... ok
+test suite::ticket_full::multi_ticket_random_failure_reports_failed_then_advances_to_issue_next_slot ... ok
+test suite::ticket_full::full_table_with_default_skip_reports_non_fatal_failure_and_preserves_existing_tickets ... ok
+test suite::ticket_full::multi_ticket_table_full_reports_failed_then_continues_remaining_slots ... ok
+test suite::ticket_full::zero_capacity_with_evict_oldest_safely_reports_table_full ... ok
+test suite::ticket_isolation::stored_ticket_detaches_from_received_encrypted_extensions_and_completed_slices ... ok
+test suite::ticket_messages::a_session_at_the_resumption_limit_asks_for_no_ticket ... ok
+test suite::ticket_messages::a_ticket_without_an_age_add_is_skipped_and_reported ... ok
+test suite::unsolicited_extensions::encrypted_extensions_with_unsolicited_alpn_fails_with_unsupported_extension ... ok
+test suite::ticket_messages::the_time_to_seal_a_ticket_counts ... ok
+test suite::ticket_messages::each_ticket_has_its_own_nonce_and_a_fresh_age_add ... ok
+test suite::unsolicited_extensions::encrypted_extensions_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::hello_retry_request_with_cookie_is_allowed_and_completes ... ok
+test suite::unsolicited_extensions::hello_retry_request_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_certificate_with_unsolicited_sct_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_certificate_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_certificate_with_solicited_sct_succeeds ... ok
+test suite::ticket_full::full_table_with_evict_oldest_evicts_oldest_and_issues_new_ticket ... ok
+test suite::unsolicited_extensions::server_hello_with_unsolicited_unknown_extension_fails_with_unsupported_extension ... ok
+test suite::unsolicited_extensions::server_hello_with_pre_shared_key_after_retry_hash_switch_fails_with_unsupported_extension ... ok
+test waiting::a_late_answer_goes_on_with_the_handshake ... ok
+test suite::unsolicited_extensions::server_intermediate_certificate_with_unsolicited_extension_fails_with_unsupported_extension ... ok
+test waiting::a_refusal_that_is_there_at_the_close_is_not_the_failure ... ok
+test waiting::an_answer_that_is_there_at_the_close_is_taken ... ok
+test waiting::closing_while_a_message_is_awaited_wakes_the_function ... ok
+test waiting::closing_between_two_tickets_is_no_failure ... ok
+test waiting::a_ticket_that_is_there_at_the_close_is_no_failure ... ok
+test waiting::closing_while_0_rtt_is_admitted ... ok
+test waiting::closing_while_the_certificate_is_verified ... ok
+test waiting::closing_while_the_layers_open_the_first_client_hello ... ok
+test waiting::closing_while_the_certificate_after_a_request_is_verified ... ok
+test waiting::closing_while_the_next_ticket_is_awaited_is_no_failure ... ok
+test waiting::closing_while_the_offered_ticket_is_opened ... ok
+test waiting::closing_while_a_ticket_is_sealed_is_no_failure ... ok
+test waiting::closing_while_the_layers_open_the_second_client_hello ... ok
+test waiting::closing_while_the_target_is_selected ... ok
+test waiting::closing_while_the_transcript_is_signed ... ok
+
+test result: ok. 145 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/interop_runner_identity.rs (target/debug/build/kasen_handshake/0f248bf2991f2573/out/interop_runner_identity-0f248bf2991f2573)
+
+running 1 test
+test the_interop_runner_files_make_an_identity_that_signs_for_its_leaf ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/message_collection.rs (target/debug/build/kasen_handshake/2e8bc21d55a4b7b8/out/message_collection-2e8bc21d55a4b7b8)
+
+running 2 tests
+test a_header_alone_does_not_allocate_its_length ... ok
+test a_header_of_another_type_fails_before_its_body ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rfc8448_messages.rs (target/debug/build/kasen_handshake/8e8aedc10c4cb4c2/out/rfc8448_messages-8e8aedc10c4cb4c2)
+
+running 12 tests
+test certificate_request ... ok
+test certificate_verifies ... ok
+test certificates ... ok
+test client_hello_binders ... ok
+test client_hello_fields ... ok
+test encrypted_extensions ... ok
+test finished_messages ... ok
+test client_hellos ... ok
+test message_hash ... ok
+test new_session_ticket ... ok
+test server_hello_fields ... ok
+test server_hellos ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+ok
+== doctest
+    Finished `test` profile [unoptimized] target(s) in 0.05s
+   Doc-tests kasen_handshake
+
+running 3 tests
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 125) ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 281) ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 230) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 33 tests
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 126) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 103) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 116) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 140) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 154) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 168) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 199) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 185) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 216) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 268) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 254) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 228) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 241) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 148) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 111) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 152) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 101) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 167) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 171) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 159) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 45) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 61) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 72) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 86) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 142) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 191) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 113) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 160) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 197) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 220) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 84) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 74) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 94) - compile fail ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
+
+all doctests ran in 1.58s; merged doctests compilation took 0.49s
+ok
+== doctest --all-features
+    Finished `test` profile [unoptimized] target(s) in 0.10s
+   Doc-tests kasen_handshake
+
+running 3 tests
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 281) ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 230) ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 125) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 33 tests
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 126) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 116) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 103) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 140) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 168) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 154) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 185) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 216) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 199) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 228) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 241) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 254) - compile fail ... ok
+test crates/kasen_handshake/src/client/checks.rs - client::checks::CompileFail (line 268) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 152) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 148) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 111) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 101) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 171) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 159) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 167) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 72) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 45) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 61) - compile fail ... ok
+test crates/kasen_handshake/src/lib.rs - CompileFail (line 86) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 142) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 191) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 160) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 113) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 197) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 220) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 84) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 74) - compile fail ... ok
+test crates/kasen_handshake/src/server.rs - server::CompileFail (line 94) - compile fail ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+all doctests ran in 0.99s; merged doctests compilation took 0.31s
+ok
+
+all checks ok
