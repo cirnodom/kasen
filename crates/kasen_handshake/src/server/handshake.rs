@@ -126,16 +126,22 @@ pub trait ServerConnection<C: TlsCrypto, T, F>:
         Self: 'v;
 
     /// The error a use of the connection fails with once it has a reason to
-    /// close, whoever gave it, or `None` while it is open.
+    /// close, whoever gave it, or `None` while it is open. It is `Some`
+    /// whenever [`poll_closing`](ServerConnection::poll_closing) is ready.
     fn closed<'v>(
         view: Pin<&mut Self::ReceiverView<'v>>,
     ) -> Option<<Self as ServerTransport<T>>::Error>
     where
         Self: 'v;
 
-    /// Ready with the connection's error once it has a reason to close, the
-    /// error [`closed`](Self::closed) gives; until then the task of `cx` is
-    /// woken when it would.
+    /// Ready with the connection's error once it has a reason to close: also
+    /// when it had one before the first call, and on every later call. From
+    /// then on [`closed`](Self::closed) gives the same error.
+    ///
+    /// Until then the task of the latest call is woken when the connection
+    /// gets a reason to close. That is apart from the task of a waiting read,
+    /// as a function may wait for both. The connection may let go of the task
+    /// when the access is dropped.
     ///
     /// The handshake function waits for it beside each service outside the
     /// connection, so that a close ends the function although the service
@@ -161,8 +167,9 @@ pub trait ServerConnection<C: TlsCrypto, T, F>:
 /// Learns of session tickets that could not be issued.
 ///
 /// The handshake skips such a ticket and goes on, and the connection does not
-/// learn of it. `()` ignores the failures. `E` is the failure of the ticket
-/// policy to seal a ticket.
+/// learn of it. A ticket that is not sent because the connection closes is no
+/// failure. `()` ignores the failures. `E` is the failure of the ticket policy
+/// to seal a ticket.
 pub trait TicketIssueFailureObserver<E> {
     /// A ticket was skipped for `error`.
     fn ticket_issue_failed(&self, error: TicketIssueError<E>);

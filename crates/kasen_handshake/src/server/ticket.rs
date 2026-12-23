@@ -202,6 +202,9 @@ pub trait TicketSlot {
     /// Seals `psk`, the PSK of the ticket with `nonce`, with the ticket's
     /// `ticket_age_add`: for a stateless ticket, encrypts them into the
     /// ticket; for a stateful one, stores them under the ticket.
+    ///
+    /// The future may be dropped before it answers, when the connection
+    /// closes. The ticket is not sent then.
     fn seal<N: AsRef<[u8]>>(
         self,
         psk: ResumptionPsk,
@@ -229,6 +232,9 @@ pub trait Opened<T> {
     /// authenticated portion of the ClientHello (excluding the PSK
     /// binders, RFC 9846 §8.2), so policies that do not key on it avoid
     /// hashing.
+    ///
+    /// The future may be dropped before it answers, when the connection
+    /// closes. No 0-RTT is let in then, and the ticket may count as used.
     fn admit_early_data(self, hello: impl FnOnce() -> ClientHelloKey) -> Self::Admitting;
 }
 

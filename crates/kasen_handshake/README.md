@@ -96,7 +96,7 @@ Before anything is read or written, the function checks what the host set up:
 whether the receive windows hold the longest message the limits allow, whether
 the first ClientHello can still be had, and whether there is something to
 offer. A mistake gives the connection and the configuration back. Every later
-failure closes the connection.
+failure closes the connection, unless it has closed already.
 
 While a function waits for a service outside the connection, such as a
 signature or the verification of a certificate, it also waits for the

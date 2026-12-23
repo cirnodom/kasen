@@ -116,16 +116,22 @@ pub trait ClientConnection<C: TlsCrypto, F>:
         Self: 'v;
 
     /// The error a use of the connection fails with once it has a reason to
-    /// close, whoever gave it, or `None` while it is open.
+    /// close, whoever gave it, or `None` while it is open. It is `Some`
+    /// whenever [`poll_closing`](ClientConnection::poll_closing) is ready.
     fn closed<'v>(
         view: Pin<&mut Self::ReceiverView<'v>>,
     ) -> Option<<Self as ClientTransport>::Error>
     where
         Self: 'v;
 
-    /// Ready with the connection's error once it has a reason to close, the
-    /// error [`closed`](Self::closed) gives; until then the task of `cx` is
-    /// woken when it would.
+    /// Ready with the connection's error once it has a reason to close: also
+    /// when it had one before the first call, and on every later call. From
+    /// then on [`closed`](Self::closed) gives the same error.
+    ///
+    /// Until then the task of the latest call is woken when the connection
+    /// gets a reason to close. That is apart from the task of a waiting read,
+    /// as a function may wait for both. The connection may let go of the task
+    /// when the access is dropped.
     ///
     /// The handshake function waits for it beside each service outside the
     /// connection, so that a close ends the function although the service

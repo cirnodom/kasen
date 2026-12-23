@@ -114,9 +114,10 @@ impl From<&'static [u8]> for ResumptionScope {
 /// The CRYPTO bytes a handshake engine receives: those of the current
 /// level, read with [`Read`]. CRYPTO bytes carry no metadata.
 ///
-/// Reading waits for bytes that have not arrived. A level begins as
-/// [`CryptoLevel::Initial`] and moves forward with
-/// [`CryptoInput::move_input_to`].
+/// Reading waits for bytes that have not arrived. When the connection gets a
+/// reason to close, a waiting read is woken, and from then on reads fail with
+/// the connection's error. A level begins as [`CryptoLevel::Initial`] and
+/// moves forward with [`CryptoInput::move_input_to`].
 #[capability]
 pub trait CryptoInput: Read<Metadata = ()> {
     /// A failure to move to a level.

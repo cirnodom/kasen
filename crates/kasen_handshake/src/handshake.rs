@@ -9,9 +9,9 @@
 //! host set up. A mistake there ends it with
 //! [`RunHandshakeError::Configuration`], which gives the connection and the
 //! configuration back: the connection is still open, and the host may correct
-//! the mistake and run the handshake again. Every later failure is reported to
-//! the connection, which closes, and is
-//! [`RunHandshakeError::Handshake`].
+//! the mistake and run the handshake again. Every later failure is
+//! [`RunHandshakeError::Handshake`]. It is reported to the connection, which
+//! closes, unless the connection had closed before.
 //!
 //! The functions are conveniences. They are written with the public parts of
 //! this crate alone: the messages, the checks of
@@ -25,9 +25,15 @@
 //! [`ServerConnection`](crate::server::handshake::ServerConnection) or
 //! [`ClientConnection`](crate::client::handshake::ClientConnection). A
 //! function of the application's own does the same, or it stays until the
-//! service answers although the connection has closed. Dropping the future
-//! of a service cancels the request: an implementation of a service stops
-//! its work then.
+//! service answers although the connection has closed. In every poll it asks
+//! the service first, and `poll_closing` while the service is pending. Before
+//! it reports a failure with `fail` it asks `closed`: when the connection has
+//! closed already, that error is the failure, and nothing is reported. A close
+//! after `complete` is not a failure.
+//!
+//! Dropping the future of a service cancels the request: nobody takes its
+//! answer any more. What it had done by then, such as recording a ticket as
+//! used, may stay.
 
 // The extension traits `#[capability]` generates have no documentation
 // comments; the traits describe their methods.
@@ -125,7 +131,8 @@ pub enum RunHandshakeError<R, F, E> {
         source: R,
     },
     /// The handshake failed, or the connection closed before it completed.
-    /// The connection has a reason to close.
+    /// The connection has a reason to close, or closes as for a handshake
+    /// given up.
     #[snafu(display("handshake not completed"))]
     Handshake {
         /// The failure.
