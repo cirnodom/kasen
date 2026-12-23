@@ -39,7 +39,7 @@ use kasen_handshake::{
         alpn::{ProtocolName, ProtocolNameList},
     },
     message::{
-        HandshakeMessage, MessageLimits,
+        HandshakeMessage, MessageLimit, MessageLimits,
         certificate::CertificateEntry,
         codec::ReadHandshakeMessageHostExt as _,
         new_session_ticket::{
@@ -53,27 +53,43 @@ use nitori_crypto::{KeyExchange as _, NamedGroup, Secret, SignatureScheme, Signa
 use nitori_crypto_aws_lc::AwsLcBackend;
 use nitori_sync::MutexSynchronization;
 
+/// Whether the client keeps a ticket of `len` bytes that lives `lifetime`
+/// seconds.
+fn kept(lifetime: u32, len: usize) -> bool {
+    let ticket = NewSessionTicket::new(
+        TicketLifetime::new(lifetime).unwrap(),
+        0,
+        TicketNonce::new(Bytes::from_static(b"nonce")).unwrap(),
+        Bytes::from(vec![0; len]),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut encoded = Vec::new();
+    write_new_session_ticket(&mut encoded, &ticket);
+    let limits = MessageLimits {
+        new_session_ticket: MessageLimit::MAX,
+        ..MessageLimits::default()
+    };
+    let message = encoded
+        .as_slice()
+        .sync_read_handshake_message_unpin(limits, None)
+        .unwrap();
+    check_post_handshake_message(&message).unwrap().is_some()
+}
+
 #[test]
 fn a_ticket_of_lifetime_zero_is_discarded() {
-    for (lifetime, kept) in [(0, false), (1, true)] {
-        let ticket = NewSessionTicket::new(
-            TicketLifetime::new(lifetime).unwrap(),
-            0,
-            TicketNonce::new(Bytes::from_static(b"nonce")).unwrap(),
-            Bytes::from_static(b"ticket"),
-            Vec::new(),
-        )
-        .unwrap();
-        let mut encoded = Vec::new();
-        write_new_session_ticket(&mut encoded, &ticket);
-        let message = encoded
-            .as_slice()
-            .sync_read_handshake_message_unpin(MessageLimits::default(), None)
-            .unwrap();
-        assert_eq!(
-            check_post_handshake_message(&message).unwrap().is_some(),
-            kept
-        );
+    assert!(!kept(0, 6));
+    assert!(kept(1, 6));
+}
+
+/// A host can raise the limit on the message so far that a ticket fits which
+/// leaves the next ClientHello no room for its other extensions.
+#[test]
+fn a_ticket_too_long_for_a_client_hello_is_discarded() {
+    assert!(kept(1, 32 * 1024));
+    for len in [32 * 1024 + 1, 65_348, 65_535] {
+        assert!(!kept(1, len), "{len}");
     }
 }
 

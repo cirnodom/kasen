@@ -78,9 +78,22 @@ pub struct TicketOrigin {
     pub authenticated_at: UtcDateTime,
 }
 
+/// The longest ticket kept from a NewSessionTicket, in bytes.
+///
+/// The next connection sends the ticket in the extension block of its
+/// ClientHello, which holds at most 65535 bytes (RFC 9846 §4.2.2). A longer
+/// ticket than this one is discarded, as one that leaves the other extensions
+/// no room would make that connection fail instead of doing a full
+/// handshake. The other half of the block is for those extensions, the
+/// cookie of a HelloRetryRequest among them; a cookie that fills nearly all
+/// of it still leaves no room, which takes a host that raises the limit on
+/// that message as well.
+const MAX_TICKET_LEN: usize = 32 * 1024;
+
 /// Checks a message the server sends after the handshake. `Ok(None)` is a
-/// ticket with a ticket_lifetime of zero, which is discarded at once
-/// (RFC 9846 §4.7.1).
+/// ticket that is discarded at once: its ticket_lifetime is zero
+/// (RFC 9846 §4.7.1), or it is longer than 32 KiB and could leave the next
+/// ClientHello no room for its other extensions.
 ///
 /// # Errors
 ///
@@ -109,7 +122,7 @@ pub fn check_post_handshake_message(
         }
         None => false,
     };
-    if ticket.ticket_lifetime().seconds() == 0 {
+    if ticket.ticket_lifetime().seconds() == 0 || ticket.ticket().len() > MAX_TICKET_LEN {
         return Ok(None);
     }
     Ok(Some(CheckedNewSessionTicket { ticket, early_data }))
