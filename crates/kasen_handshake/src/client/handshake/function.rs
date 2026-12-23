@@ -42,9 +42,29 @@ use crate::{
 };
 use alloc::{sync::Arc, vec::Vec};
 use bytes::Bytes;
+use core::{future::poll_fn, pin::pin, task::Poll};
 use nitori_call::{LentAccess, ReceiverAccess};
 use nitori_crypto::HashAlgorithm;
 use nitori_io::calls::{WriteAllError, WriteAllExt as _};
+
+/// What `$service`, the future of a service outside the connection, answers,
+/// unless the connection closes before it does: then the future is dropped
+/// and the function returns the connection's error. The service is polled
+/// first, and [`poll_closing`](ClientConnection::poll_closing) while it
+/// is pending.
+macro_rules! unless_closed {
+    ($io:ident, $service:expr) => {{
+        let mut service = pin!($service);
+        poll_fn(|cx| match service.as_mut().poll(cx) {
+            Poll::Ready(answer) => Poll::Ready(Ok(answer)),
+            Poll::Pending => $io
+                .with(|view| W::poll_closing(view.into_pin(), cx))
+                .map(Err),
+        })
+        .await
+        .map_err(transport)?
+    }};
+}
 
 /// Runs a client's handshake on `io`, and then keeps the session tickets the
 /// server sends until the connection closes.
@@ -59,6 +79,12 @@ use nitori_io::calls::{WriteAllError, WriteAllExt as _};
 ///
 /// `Ok(())` means that the handshake completed, and that the connection has
 /// closed since.
+///
+/// While it waits for the certificate verifier, it also waits for
+/// [`poll_closing`](ClientConnection::poll_closing). When the connection
+/// closes first, it drops the verification and returns the connection's
+/// error. An answer that is there when the function is polled is taken, also
+/// when the connection has closed by then.
 ///
 /// The handshake is given up by dropping the future. After it completed, that
 /// leaves nobody to read what the server sends at 1-RTT.
@@ -316,9 +342,9 @@ where
                     let message =
                         read_message(io, limits, Some(hash), &[ReceivedMessageType::Certificate])
                             .await?;
-                    requested.certificate(&verifier, &message).await
+                    unless_closed!(io, requested.certificate(&verifier, &message))
                 } else {
-                    awaiting.certificate(&verifier, &message).await
+                    unless_closed!(io, awaiting.certificate(&verifier, &message))
                 };
                 let awaiting = verified.map_err(|source| alert(source.into()))?;
                 let message = read_message(

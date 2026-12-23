@@ -31,7 +31,10 @@ use crate::{
 };
 use alloc::sync::Arc;
 use bytes::Bytes;
-use core::pin::Pin;
+use core::{
+    pin::Pin,
+    task::{Context, Poll},
+};
 use nitori_call::{LentAccess, ReceiverAccess, capability};
 use nitori_crypto::AeadAlgorithm;
 use snafu::{ResultExt, Snafu};
@@ -117,6 +120,22 @@ pub trait ClientConnection<C: TlsCrypto, F>:
     fn closed<'v>(
         view: Pin<&mut Self::ReceiverView<'v>>,
     ) -> Option<<Self as ClientTransport>::Error>
+    where
+        Self: 'v;
+
+    /// Ready with the connection's error once it has a reason to close, the
+    /// error [`closed`](Self::closed) gives; until then the task of `cx` is
+    /// woken when it would.
+    ///
+    /// The handshake function waits for it beside each service outside the
+    /// connection, so that a close ends the function although the service
+    /// has not answered. It does not wait for it beside a read of CRYPTO
+    /// bytes: the connection itself wakes a waiting read when it closes, and
+    /// the read fails.
+    fn poll_closing<'v>(
+        view: Pin<&mut Self::ReceiverView<'v>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<<Self as ClientTransport>::Error>
     where
         Self: 'v;
 

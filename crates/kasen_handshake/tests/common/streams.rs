@@ -6,7 +6,7 @@ use bytes::{Buf, BufMut, Bytes};
 use core::{
     num::NonZeroUsize,
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, Waker},
 };
 use kasen_handshake::{
     client::engine::ClientTransport,
@@ -59,6 +59,8 @@ pub struct ConnectionState {
     pub tickets: Arc<Mutex<Vec<TicketOutcome>>>,
     /// The connection has a reason to close, and which.
     pub closed: Option<Fault>,
+    /// The task that waits for the close, woken by [`close`](Self::close).
+    pub close_waker: Option<Waker>,
     /// How often a handshake function reported a failure.
     pub failures: usize,
     /// The receive windows by level; without them every message fits.
@@ -73,6 +75,26 @@ pub struct ConnectionState {
     pub close_at_ticket: bool,
     /// The failure reported, as an `Option` of the side's failure.
     pub reported: Option<Box<dyn Any + Send>>,
+}
+
+impl ConnectionState {
+    /// Closes the connection and wakes the task that waits for it.
+    pub fn close(&mut self) {
+        self.closed = Some(Fault::Closed);
+        if let Some(waker) = self.close_waker.take() {
+            waker.wake();
+        }
+    }
+
+    /// Ready with the reason once the connection has one to close; keeps the
+    /// task of `cx` until then.
+    pub fn poll_closing(&mut self, cx: &mut Context<'_>) -> Poll<Fault> {
+        if let Some(fault) = self.closed {
+            return Poll::Ready(fault);
+        }
+        self.close_waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
 }
 
 /// The transport parameters of one side, with the state of its connection.

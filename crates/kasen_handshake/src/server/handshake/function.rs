@@ -56,11 +56,30 @@ use crate::{
 };
 use alloc::{sync::Arc, vec, vec::Vec};
 use bytes::Bytes;
-use core::time::Duration;
+use core::{future::poll_fn, pin::pin, task::Poll, time::Duration};
 use nitori_call::{LentAccess, ReceiverAccess};
 use nitori_crypto::{HashAlgorithm, Random, SigningKey};
 use nitori_io::calls::{WriteAllError, WriteAllExt as _};
 use time::UtcDateTime;
+
+/// What `$service`, the future of a service outside the connection, answers,
+/// unless the connection closes before it does: then the future is dropped
+/// and the function returns the connection's error. The service is polled
+/// first, and [`poll_closing`](ServerConnection::poll_closing) while it
+/// is pending.
+macro_rules! unless_closed {
+    ($io:ident, $service:expr) => {{
+        let mut service = pin!($service);
+        poll_fn(|cx| match service.as_mut().poll(cx) {
+            Poll::Ready(answer) => Poll::Ready(Ok(answer)),
+            Poll::Pending => $io
+                .with(|view| W::poll_closing(view.into_pin(), cx))
+                .map(Err),
+        })
+        .await
+        .map_err(transport)?
+    }};
+}
 
 /// Runs a server's handshake on `io`, from the first ClientHello to the last
 /// session ticket the ticket policy issues.
@@ -76,6 +95,14 @@ use time::UtcDateTime;
 ///
 /// `Ok(())` means that the handshake completed: also when the connection
 /// closes while tickets are issued.
+///
+/// While it waits for the layers, the target selection, the ticket policy or
+/// the signing key, it also waits for
+/// [`poll_closing`](ServerConnection::poll_closing). When the connection
+/// closes first, it drops the future it waits for and ends as for any close:
+/// with the connection's error before the handshake completes, with `Ok(())`
+/// after it. An answer that is there when the function is polled is taken,
+/// also when the connection has closed by then.
 ///
 /// The handshake is given up by dropping the future.
 ///
@@ -233,14 +260,10 @@ where
             .await
             .map_err(|error| error.map(ServerAlertError::from, W::convert_read_error))?,
     };
-    let accepted = layers
-        .open(AcceptedHello::from_first(first, ()), None)
-        .await
+    let accepted = unless_closed!(io, layers.open(AcceptedHello::from_first(first, ()), None))
         .map_err(|source| alert(ServerAlertError::Layers { source }))?;
     let hello = CheckedClientHello::check(accepted)?;
-    let selected = targets
-        .select(hello.client_hello())
-        .await
+    let selected = unless_closed!(io, targets.select(hello.client_hello()))
         .map_err(|source| alert(ServerAlertError::Target { source }))?;
     let outcome = Selection::check(&backend, hello, selected, &choice)
         .map_err(|source| alert(source.into()))?;
@@ -261,9 +284,7 @@ where
                     source: source.into(),
                 },
             )?;
-            let accepted = layers
-                .open(hello, Some(request.hello().accepted()))
-                .await
+            let accepted = unless_closed!(io, layers.open(hello, Some(request.hello().accepted())))
                 .map_err(|source| alert(ServerAlertError::Layers { source }))?;
             request
                 .check_retried(&retry, CheckedClientHello::check(accepted)?)
@@ -282,7 +303,7 @@ where
     // The offered ticket. A binder that does not match ends the handshake.
     let psk_dhe = selection.hello().psk_dhe();
     let opened = match selection.hello().offered_psks() {
-        Some(offered) => tickets.open(offered).await,
+        Some(offered) => unless_closed!(io, tickets.open(offered)),
         None => None,
     };
     let scope = io.resumption_scope();
@@ -309,9 +330,10 @@ where
         .map_err(transport)?;
     let (early, zero_rtt) = match decision {
         ResumptionDecision::Verified(resumption) => {
-            let admission = resumption
-                .admit_early_data(&negotiated, &clock, settings.ticket_age_tolerance)
-                .await;
+            let admission = unless_closed!(
+                io,
+                resumption.admit_early_data(&negotiated, &clock, settings.ticket_age_tolerance)
+            );
             (admission.secret, admission.zero_rtt)
         }
         ResumptionDecision::Declined { selection, .. } => (selection.without_psk(), None),
@@ -441,9 +463,7 @@ where
         write_message(io, &encoded).await?;
         handshake = handshake.add(&encoded);
         let content = handshake.certificate_verify_content();
-        let signature = presented
-            .sign(content.as_bytes())
-            .await
+        let signature = unless_closed!(io, presented.sign(content.as_bytes()))
             .map_err(|source| alert(ServerAlertError::Signing { source }))?;
         let verify = CertificateVerify::new(
             presented.scheme(),
@@ -538,7 +558,7 @@ where
     // The nonces of a connection's tickets differ (RFC 9846 §4.7.1).
     let mut count: u64 = 0;
     while remaining(clock.now()).is_some()
-        && let Some(slot) = issuing.next().await
+        && let Some(slot) = unless_closed!(io, issuing.next())
     {
         // invariant: eight bytes are within the 255 of a nonce.
         let nonce = TicketNonce::new(Bytes::copy_from_slice(&count.to_be_bytes()))
@@ -552,7 +572,7 @@ where
             }
         };
         let psk = resumption.ticket_psk(&nonce);
-        let ticket = match slot.seal(psk, &nonce, ticket_age_add).await {
+        let ticket = match unless_closed!(io, slot.seal(psk, &nonce, ticket_age_add)) {
             Ok(ticket) => ticket,
             Err(source) => {
                 failures.ticket_issue_failed(TicketIssueError::Seal { source });

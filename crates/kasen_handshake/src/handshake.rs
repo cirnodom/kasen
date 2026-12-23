@@ -18,6 +18,16 @@
 //! [`server`](crate::server) and [`client::checks`](crate::client::checks)
 //! and the key schedule those lead to. An application that needs another
 //! order writes its own function with the same parts.
+//!
+//! While a function waits for a service outside the connection, such as a
+//! signature or the verification of a certificate, it also waits for the
+//! connection to close, with `poll_closing` of
+//! [`ServerConnection`](crate::server::handshake::ServerConnection) or
+//! [`ClientConnection`](crate::client::handshake::ClientConnection). A
+//! function of the application's own does the same, or it stays until the
+//! service answers although the connection has closed. Dropping the future
+//! of a service cancels the request: an implementation of a service stops
+//! its work then.
 
 // The extension traits `#[capability]` generates have no documentation
 // comments; the traits describe their methods.

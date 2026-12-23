@@ -98,6 +98,12 @@ the first ClientHello can still be had, and whether there is something to
 offer. A mistake gives the connection and the configuration back. Every later
 failure closes the connection.
 
+While a function waits for a service outside the connection, such as a
+signature or the verification of a certificate, it also waits for the
+connection to close, and then ends without the answer, dropping the service's
+future. A function of the application's own waits for `poll_closing` of the
+connection beside its services in the same way.
+
 The functions are written with public items alone: the messages, the checks in
 [`server::hello`], [`server::selection`], [`server::resumption`] and
 [`client::checks`], and the key schedule. A handshake that needs another order
