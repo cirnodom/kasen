@@ -7,12 +7,14 @@ use nitori_crypto::SignatureVerify as _;
 
 /// A client written out with a key schedule of its own, for a ClientHello the
 /// client does not send: one that may leave out
-/// psk_key_exchange_modes or server_name. It offers one suite, one group and Ed25519,
+/// psk_key_exchange_modes or server_name, or have
+/// signature_algorithms_cert. It offers one suite, one group and Ed25519,
 /// verifies the server as the client does and writes its Finished; what
 /// the server sends after that stays on the wire.
 pub(super) struct ScriptedClient {
     psk_modes: bool,
     server_name: bool,
+    certificate_schemes: Option<Vec<SignatureScheme>>,
     step: ScriptedStep,
 }
 
@@ -33,7 +35,16 @@ impl ScriptedClient {
         Self {
             psk_modes,
             server_name: true,
+            certificate_schemes: None,
             step: ScriptedStep::Start,
+        }
+    }
+
+    /// The client whose signature_algorithms_cert, if any, has `schemes`.
+    pub(super) fn with_certificate_schemes(schemes: Option<Vec<SignatureScheme>>) -> Self {
+        Self {
+            certificate_schemes: schemes,
+            ..Self::new(true)
         }
     }
 
@@ -106,7 +117,8 @@ impl ScriptedClient {
     }
 
     /// The ClientHello, with psk_key_exchange_modes naming psk_dhe_ke when
-    /// `psk_modes`, and server_name when `server_name`.
+    /// `psk_modes`, server_name when `server_name`, and
+    /// signature_algorithms_cert with `certificate_schemes`.
     fn hello(&self, share: &[u8]) -> ClientHello<Bytes> {
         let mut extensions = vec![
             ClientHelloExtension::SupportedVersions(
@@ -131,6 +143,11 @@ impl ScriptedClient {
                 OpaqueData::new(Bytes::from_static(b"client parameters")).unwrap(),
             ),
         ];
+        if let Some(schemes) = &self.certificate_schemes {
+            extensions.push(ClientHelloExtension::SignatureAlgorithmsCert(
+                CodePointList::new(schemes.clone()).unwrap(),
+            ));
+        }
         if self.server_name {
             extensions.push(ClientHelloExtension::ServerName(
                 ServerName::new(Bytes::from_static(b"example.com")).unwrap(),

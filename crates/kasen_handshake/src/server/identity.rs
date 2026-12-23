@@ -31,6 +31,12 @@ pub trait CertificateSelection<T> {
     /// The chain and the scheme for `selected`, signing with a scheme of
     /// `offered`, the client's `signature_algorithms`.
     ///
+    /// `certificate_schemes` are the schemes the client takes for the
+    /// signatures in the certificates: its `signature_algorithms_cert`, or
+    /// `offered` without that (RFC 9846 §4.3.3). A selection that has a chain
+    /// signed with them alone must present such a chain; one that has not may
+    /// present another (§4.5.1.2).
+    ///
     /// # Errors
     ///
     /// [`NoCommonSchemeError`] when the key signs with none of `offered`.
@@ -38,6 +44,7 @@ pub trait CertificateSelection<T> {
         &self,
         selected: &SelectedTarget<T>,
         offered: &[SignatureScheme],
+        certificate_schemes: &[SignatureScheme],
     ) -> Result<Presented<'_, Self::Key>, NoCommonSchemeError>;
 }
 
@@ -87,7 +94,8 @@ const NOT_FOR_CERTIFICATE_VERIFY: &[u16] = &[0x0201, 0x0203, 0x0401, 0x0501, 0x0
 /// target.
 ///
 /// The scheme is the first of the key's schemes, in the key's order, that
-/// the client offered.
+/// the client offered. There is no other chain to present, whichever schemes
+/// the client takes for the signatures in it.
 #[derive(Debug)]
 pub struct CertifiedKey<K> {
     certificates: Vec<Bytes>,
@@ -201,6 +209,7 @@ impl<K: SigningKey, T> CertificateSelection<T> for CertifiedKey<K> {
         &self,
         _selected: &SelectedTarget<T>,
         offered: &[SignatureScheme],
+        _certificate_schemes: &[SignatureScheme],
     ) -> Result<Presented<'_, K>, NoCommonSchemeError> {
         let scheme = self
             .key
@@ -271,6 +280,8 @@ mod tests {
                     SignatureScheme::RSA_PSS_RSAE_SHA256,
                     SignatureScheme::RSA_PSS_RSAE_SHA512,
                 ],
+                // The one chain is presented also when none signed it.
+                &[],
             )
             .unwrap();
         assert_eq!(presented.scheme(), SignatureScheme::RSA_PSS_RSAE_SHA512);
@@ -288,6 +299,7 @@ mod tests {
         let error = CertificateSelection::<()>::select(
             &identity,
             &selected(),
+            &[SignatureScheme::RSA_PKCS1_SHA256, SignatureScheme::ED25519],
             &[SignatureScheme::RSA_PKCS1_SHA256, SignatureScheme::ED25519],
         )
         .unwrap_err();

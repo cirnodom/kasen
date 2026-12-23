@@ -48,7 +48,7 @@ fn the_interop_runner_files_make_an_identity_that_signs_for_its_leaf() {
         application_protocol: None,
     };
     let presented = identity
-        .select(&selected, &[SignatureScheme::ED25519, scheme])
+        .select(&selected, &[SignatureScheme::ED25519, scheme], &[scheme])
         .unwrap();
     assert_eq!(presented.scheme(), scheme);
     let content = b"certificate verify content";

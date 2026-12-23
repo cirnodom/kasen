@@ -16,6 +16,7 @@ use crate::{
         HandshakeMessage, HelloRandom, MessageLimits, ReceivedMessageType,
         certificate::{Certificate, CertificateEntry, CertificateList, codec::write_certificate},
         certificate_verify::{CertificateVerify, codec::write_certificate_verify},
+        client_hello::{ClientHello, ClientHelloExtension},
         codec::read_expected_handshake_message,
         encrypted_extensions::{
             EncryptedExtensions, EncryptedExtensionsExtension, codec::write_encrypted_extensions,
@@ -55,7 +56,7 @@ use alloc::{sync::Arc, vec, vec::Vec};
 use bytes::Bytes;
 use core::{future::poll_fn, pin::pin, task::Poll, time::Duration};
 use nitori_call::{LentAccess, ReceiverAccess};
-use nitori_crypto::{HashAlgorithm, Random, SigningKey};
+use nitori_crypto::{HashAlgorithm, Random, SignatureScheme, SigningKey};
 use nitori_io::calls::{WriteAllError, WriteAllExt as _};
 use time::UtcDateTime;
 
@@ -456,7 +457,11 @@ where
             .signature_algorithms()
             .map_err(|source| alert(source.into()))?;
         let presented = identity
-            .select(&selected, offered)
+            .select(
+                &selected,
+                offered,
+                certificate_schemes(hello.client_hello(), offered),
+            )
             .map_err(|source| alert(ServerAlertError::NoCommonScheme { source }))?;
         let entries = presented
             .certificates()
@@ -615,6 +620,22 @@ where
         write_message(io, &encoded).await?;
     }
     Ok(())
+}
+
+/// The schemes the client takes for the signatures in certificates, where
+/// `offered` is its `signature_algorithms` (RFC 9846 §4.3.3).
+fn certificate_schemes<'a>(
+    hello: &'a ClientHello<Bytes>,
+    offered: &'a [SignatureScheme],
+) -> &'a [SignatureScheme] {
+    hello
+        .extensions()
+        .iter()
+        .find_map(|extension| match extension {
+            ClientHelloExtension::SignatureAlgorithmsCert(schemes) => Some(schemes.as_slice()),
+            _ => None,
+        })
+        .unwrap_or(offered)
 }
 
 fn encode_hello_retry_request<C: TlsCrypto + Clone, T, S>(

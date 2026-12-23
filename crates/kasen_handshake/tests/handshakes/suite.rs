@@ -347,15 +347,18 @@ pub(crate) fn sni_targets(endpoints: &Endpoints) -> SniTargets<&'static str> {
 }
 
 /// The server's handshake of `endpoints`, which serves example.com, with
-/// `layers` and `targets` when they are given.
+/// `layers` and `targets`, and with `identity`, when they are given.
 macro_rules! server_handshake {
     ($endpoints:expr) => {{
         let endpoints: &Endpoints = $endpoints;
         server_handshake!(endpoints, PassThroughLayers, sni_targets(endpoints))
     }};
     ($endpoints:expr, $layers:expr, $targets:expr) => {{
-        let endpoints: &Endpoints = $endpoints;
         let identity = CertifiedKey::new(vec![Bytes::from(pki::leaf())], pki::key(2)).unwrap();
+        server_handshake!($endpoints, $layers, $targets, identity)
+    }};
+    ($endpoints:expr, $layers:expr, $targets:expr, $identity:expr) => {{
+        let endpoints: &Endpoints = $endpoints;
         ServerHandshake::new(
             AwsLcBackend,
             PreferenceTable::new(
@@ -369,7 +372,7 @@ macro_rules! server_handshake {
             endpoints.server_tickets.clone(),
             $layers,
             $targets,
-            identity,
+            $identity,
             NoCertificateRequest,
             Arc::clone(&endpoints.clock),
             (),
@@ -676,6 +679,7 @@ fn whole(mut bytes: &[u8]) -> HandshakeMessage {
 // After the macros above, which the modules use.
 mod admit_key;
 mod certificate_context;
+mod certificate_schemes;
 mod early_data_parameters;
 mod failures;
 mod full_handshake;
