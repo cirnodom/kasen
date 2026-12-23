@@ -7,11 +7,12 @@ use nitori_crypto::SignatureVerify as _;
 
 /// A client written out with a key schedule of its own, for a ClientHello the
 /// client does not send: one that may leave out
-/// psk_key_exchange_modes. It offers one suite, one group and Ed25519,
+/// psk_key_exchange_modes or server_name. It offers one suite, one group and Ed25519,
 /// verifies the server as the client does and writes its Finished; what
 /// the server sends after that stays on the wire.
-struct ScriptedClient {
+pub(super) struct ScriptedClient {
     psk_modes: bool,
+    server_name: bool,
     step: ScriptedStep,
 }
 
@@ -31,11 +32,20 @@ impl ScriptedClient {
     fn new(psk_modes: bool) -> Self {
         Self {
             psk_modes,
+            server_name: true,
             step: ScriptedStep::Start,
         }
     }
 
-    fn poll(&mut self, wire: &mut Wire) -> Poll<ControlFlow<(), ()>> {
+    /// The client whose ClientHello has no server_name.
+    pub(super) fn without_server_name() -> Self {
+        Self {
+            server_name: false,
+            ..Self::new(true)
+        }
+    }
+
+    pub(super) fn poll(&mut self, wire: &mut Wire) -> Poll<ControlFlow<(), ()>> {
         let backend = AwsLcBackend;
         match core::mem::replace(&mut self.step, ScriptedStep::Done) {
             ScriptedStep::Start => {
@@ -96,12 +106,9 @@ impl ScriptedClient {
     }
 
     /// The ClientHello, with psk_key_exchange_modes naming psk_dhe_ke when
-    /// `psk_modes`.
+    /// `psk_modes`, and server_name when `server_name`.
     fn hello(&self, share: &[u8]) -> ClientHello<Bytes> {
         let mut extensions = vec![
-            ClientHelloExtension::ServerName(
-                ServerName::new(Bytes::from_static(b"example.com")).unwrap(),
-            ),
             ClientHelloExtension::SupportedVersions(
                 CodePointList::new(vec![ProtocolVersion::TLS_1_3]).unwrap(),
             ),
@@ -124,6 +131,11 @@ impl ScriptedClient {
                 OpaqueData::new(Bytes::from_static(b"client parameters")).unwrap(),
             ),
         ];
+        if self.server_name {
+            extensions.push(ClientHelloExtension::ServerName(
+                ServerName::new(Bytes::from_static(b"example.com")).unwrap(),
+            ));
+        }
         if self.psk_modes {
             extensions.push(ClientHelloExtension::PskKeyExchangeModes(
                 ByteCodePointList::new(vec![PskKeyExchangeMode::PSK_DHE_KE]).unwrap(),

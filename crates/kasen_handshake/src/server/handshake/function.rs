@@ -423,6 +423,11 @@ where
 
     // EncryptedExtensions.
     let mut extensions = Vec::new();
+    // RFC 6066 §3: the answer to a name that guided the selection, never in a
+    // resumed handshake. The selection does not say whether it used the name.
+    if !resumed && hello.client_hello().server_name().is_some() {
+        extensions.push(EncryptedExtensionsExtension::ServerName);
+    }
     if let Some(protocol) = &selected.application_protocol {
         extensions.push(
             EncryptedExtensionsExtension::ApplicationLayerProtocolNegotiation(protocol.clone()),

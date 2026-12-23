@@ -45,6 +45,11 @@ impl<T> SelectedTarget<T> {
 }
 
 /// How a server picks the target of a ClientHello.
+///
+/// A full handshake answers a `server_name` of the ClientHello with an empty
+/// one ([RFC 6066 §3]), also when the selection did not look at the name.
+///
+/// [RFC 6066 §3]: https://www.rfc-editor.org/rfc/rfc6066.html#section-3
 pub trait TargetSelection {
     /// What the server serves, with the configuration of the application.
     type Target;
