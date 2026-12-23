@@ -8,13 +8,14 @@ use crate::{
     alert::CallsForAlert,
     clock::Clock,
     crypto::TlsCrypto,
-    engine::{CryptoLevel, encode},
+    crypto_stream::CryptoLevel,
     extension::early_data::MaxEarlyDataSize,
     key_log::{KeyLog, KeyLogLabel},
     message::{
         ReceivedMessageType,
         certificate::{Certificate, CertificateEntry, CertificateList, codec::write_certificate},
         certificate_verify::{CertificateVerify, codec::write_certificate_verify},
+        encode,
         encrypted_extensions::{
             EncryptedExtensions, EncryptedExtensionsExtension, codec::write_encrypted_extensions,
         },

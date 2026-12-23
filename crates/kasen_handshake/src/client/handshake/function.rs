@@ -8,16 +8,16 @@ use crate::{
         checks::{
             certificate::AuthenticatedServer,
             client_hello::{ClientHelloInput, ClientHelloToSend, client_hello},
-            encrypted_extensions::{EncryptedExtensionsParts, ServerAuthentication},
+            encrypted_extensions::{
+                EarlyDataOutcome, EncryptedExtensionsParts, ServerAuthentication,
+            },
             new_session_ticket::{TicketOrigin, check_post_handshake_message},
             server_hello::{AcceptedServerHello, ServerReply},
         },
-        engine::{
-            ClientAlertError, ClientHandshakeCapability, ClientTransport, ClientTransportExt as _,
-            EarlyDataOutcome, EncryptedExtensionsRead, ServerFinishedRead, ServerIdentity,
-        },
         handshake::{
-            ClientConnection, ClientHandshakeConfiguration, RunClientHandshakeError,
+            ClientAlertError, ClientConnection, ClientHandshakeCapability,
+            ClientHandshakeConfiguration, ClientTransport, ClientTransportExt as _,
+            EncryptedExtensionsRead, RunClientHandshakeError, ServerFinishedRead, ServerIdentity,
             SharedClientAlertError, check_configuration,
         },
         identity::ClientCertificateSelection,
@@ -26,16 +26,15 @@ use crate::{
     },
     clock::Clock,
     crypto::TlsCrypto,
-    engine::{
-        CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, HandshakeError, ResumptionScope,
-    },
-    handshake::{ProtocolConfiguration, ReturnedHandshakeError, RunHandshakeError},
+    crypto_stream::{CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _},
+    handshake::{HandshakeError, ProtocolConfiguration, ReturnedHandshakeError, RunHandshakeError},
     key_log::{KeyLog, KeyLogLabel},
     message::{
         HandshakeMessage, HandshakeType, MessageLimits, ReceivedMessageType,
         certificate::{Certificate, CertificateList, codec::write_certificate},
         codec::read_expected_handshake_message,
     },
+    resumption::ResumptionScope,
     role::Client,
     schedule::ResumptionSecret,
     verify::CertificateVerifier,

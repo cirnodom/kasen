@@ -39,9 +39,10 @@ library that has 64-bit atomics.
   steps, [`server::engine`] and [`client::engine`]; and the checks both
   make.
 - [`handshake`]: what the two functions share: what they ask of the host,
-  and how they end.
-- [`engine`]: the CRYPTO streams a handshake reads and writes at the
-  current encryption level, and how it fails.
+  and how a handshake ends and fails.
+- [`crypto_stream`]: the CRYPTO streams a handshake reads and writes at
+  the current encryption level.
+- [`resumption`]: what partitions session tickets.
 
 ## Messages
 

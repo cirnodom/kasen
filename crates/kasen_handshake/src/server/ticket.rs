@@ -25,9 +25,9 @@
 use crate::{
     cipher_suite::CipherSuite,
     clock::{Clock, elapsed},
-    engine::ResumptionScope,
     extension::{alpn::ProtocolName, pre_shared_key::OfferedPsks, pre_shared_key::PskIndex},
     message::new_session_ticket::{TicketLifetime, TicketNonce},
+    resumption::ResumptionScope,
     schedule::ResumptionPsk,
     vector::LengthOutOfRangeError,
     width::Width,

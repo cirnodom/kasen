@@ -1,26 +1,27 @@
 use super::{
     Negotiated, ServerAlertError, ServerHandshakeCapability, ServerHandshakeSettings,
-    ServerHandshakeSteps, ServerHelloWritten, ServerTransport, ServerTransportExt as _, alert,
+    ServerHandshakeSteps, ServerHelloWritten, ServerTransport, alert,
 };
 use crate::{
     alert::CallsForAlert,
     cipher_suite::SupportedSuite,
     clock::Clock,
     crypto::TlsCrypto,
-    engine::{
-        CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, HandshakeError, ResumptionScope,
-        encode, split_write,
-    },
+    crypto_stream::{CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, split_write},
     extension::{OpaqueData, key_share::KeyShareEntry},
+    handshake::HandshakeError,
     key_log::{KeyLog, KeyLogLabel},
     message::{
         HandshakeMessage, HelloRandom, MessageLimits, ReceivedMessageType,
         codec::read_expected_handshake_message,
+        encode,
         server_hello::{ServerHello, ServerHelloExtension, codec::write_server_hello},
     },
+    resumption::ResumptionScope,
     role::Server,
     schedule::{HandshakeSecret, MainSecret, ResumptionSecret},
     server::{
+        handshake::ServerTransportExt as _,
         hello::CheckedClientHello,
         identity::CertificateSelection,
         layers::HelloLayers,

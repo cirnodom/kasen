@@ -23,14 +23,15 @@ use core::{
 use kasen_handshake::{
     cipher_suite::CipherSuite,
     client::{
-        ServerTarget, engine::ClientHandshakeSettings, identity::NoClientCertificate,
+        ServerTarget, handshake::ClientHandshakeSettings, identity::NoClientCertificate,
         offering::VerifierSupport,
     },
-    engine::{CryptoLevel, HandshakeError},
+    crypto_stream::CryptoLevel,
     extension::{
         alpn::ProtocolNameList,
         pre_shared_key::{OfferedPsks, PskIndex},
     },
+    handshake::HandshakeError,
     message::{
         HandshakeType, MessageLimits, certificate::CertificateEntry, client_hello::ClientHello,
         new_session_ticket::TicketNonce,
@@ -38,7 +39,7 @@ use kasen_handshake::{
     schedule::ResumptionPsk,
     server::{
         choice::{GroupPreference, PreferenceTable},
-        engine::ServerHandshakeSettings,
+        handshake::ServerHandshakeSettings,
         identity::CertifiedKey,
         layers::{AcceptedHello, HelloLayers, PassThroughLayers},
         peer::NoCertificateRequest,

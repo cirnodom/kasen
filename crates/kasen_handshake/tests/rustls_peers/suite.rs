@@ -32,23 +32,26 @@ use kasen_handshake::{
     cipher_suite::CipherSuite,
     client::{
         ServerTarget,
-        engine::{
-            ClientHandshakeSettings, EarlyDataOffered, EarlyDataOutcome, EncryptedExtensionsRead,
-            ServerFinishedRead, ServerHelloRead, ServerIdentity,
+        checks::{
+            client_hello::EarlyDataOffered, encrypted_extensions::EarlyDataOutcome,
+            server_hello::ServerHelloRead,
+        },
+        handshake::{
+            ClientHandshakeSettings, EncryptedExtensionsRead, ServerFinishedRead, ServerIdentity,
         },
         identity::NoClientCertificate,
         offering::PreferenceOffering,
         ticket::TakeOnceTicketMap,
     },
     clock::ManualClock,
-    engine::CryptoLevel,
+    crypto_stream::CryptoLevel,
     extension::alpn::{ProtocolName, ProtocolNameList},
     key_log::{KeyLog as EngineKeyLog, KeyLogLabel},
     message::{HelloRandom, MessageLimits, new_session_ticket::TicketLifetime},
     schedule::ExporterLabel,
     server::{
         choice::{GroupPreference, PreferenceTable},
-        engine::{ServerHandshakeCompleted, ServerHandshakeSettings, ServerHelloWritten},
+        handshake::{ServerHandshakeCompleted, ServerHandshakeSettings, ServerHelloWritten},
         identity::CertifiedKey,
         layers::PassThroughLayers,
         peer::NoCertificateRequest,

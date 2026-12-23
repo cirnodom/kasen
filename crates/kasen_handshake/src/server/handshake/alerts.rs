@@ -1,8 +1,7 @@
-use super::ReadFirstClientHelloError;
 use crate::{
     alert::{AlertDescription, CallsForAlert},
-    engine::HandshakeError,
     extension::InvalidExtensionBlockError,
+    handshake::HandshakeError,
     message::{
         certificate::{InvalidCertificateEntryError, InvalidCertificateError},
         client_hello::codec::ReadClientHelloError,
@@ -10,7 +9,10 @@ use crate::{
     },
     schedule::FinishedError,
     server::{
-        hello::{ClientHelloError, ClientHelloRequirementError, MissingSignatureAlgorithmsError},
+        hello::{
+            ClientHelloError, ClientHelloRequirementError, MissingSignatureAlgorithmsError,
+            ReadFirstClientHelloError,
+        },
         identity::NoCommonSchemeError,
         resumption::ResumptionError,
         selection::{RetryError, SelectionError},

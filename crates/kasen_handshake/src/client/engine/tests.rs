@@ -6,13 +6,12 @@ use crate::{
         ticket::{ClientTicketStore, TakeOnceTicketMap},
     },
     clock::ManualClock,
-    engine::{ResumptionScope, encode},
     extension::{
         OpaqueData, alpn::ProtocolName, early_data::MaxEarlyDataSize, key_share::KeyShareEntry,
         pre_shared_key::PskIndex,
     },
     message::{
-        HandshakeMessage, HelloRandom, LegacySessionId,
+        HandshakeMessage, HelloRandom, LegacySessionId, encode,
         encrypted_extensions::{
             EncryptedExtensions, EncryptedExtensionsExtension,
             codec::{read_encrypted_extensions, write_encrypted_extensions},
@@ -23,6 +22,7 @@ use crate::{
         },
         server_hello::{ServerHello, ServerHelloExtension, codec::write_server_hello},
     },
+    resumption::ResumptionScope,
     role::{Client, Server},
     schedule::{Authentication, HandshakeSecret, ResumptionPsk, ResumptionSecret, Transcript},
     verify::SubjectPublicKey,

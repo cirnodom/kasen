@@ -34,11 +34,12 @@
 use crate::{
     alert::AlertDescription,
     code_point::code_point,
-    engine::CryptoLevel,
+    crypto_stream::CryptoLevel,
     source::{read_bytes, read_u8, read_u24},
     vector::{LengthOutOfRangeError, ReadBoundedVectorError, read_bounded_vector},
     width::Width,
 };
+use alloc::vec::Vec;
 use bytes::{Buf, Bytes};
 use nitori_bytes::SplitTo;
 use nitori_crypto::HashAlgorithm;
@@ -54,6 +55,14 @@ pub mod finished;
 pub mod message_hash;
 pub mod new_session_ticket;
 pub mod server_hello;
+
+/// Encodes a message with a synchronous writer on a vector.
+pub(crate) fn encode(len: usize, write: impl FnOnce(&mut Vec<u8>)) -> Bytes {
+    let mut encoded = Vec::with_capacity(len);
+    write(&mut encoded);
+    debug_assert_eq!(encoded.len(), len);
+    Bytes::from(encoded)
+}
 
 code_point! {
     /// A HandshakeType code point (RFC 9846 §4).

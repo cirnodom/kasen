@@ -15,8 +15,8 @@ use crate::{
     client::ticket::StoredTicket,
     clock::Clock,
     crypto::TlsCrypto,
-    engine::encode,
     extension::{BlockEntry, ExtensionType, alpn::ProtocolName, cookie::Cookie},
+    message::encode,
     message::{
         HandshakeMessage, LegacySessionId,
         client_hello::codec::write_client_hello,

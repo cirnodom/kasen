@@ -27,7 +27,7 @@ use crate::{
             codec::{ReadClientHelloError, read_client_hello},
         },
     },
-    server::engine::FirstClientHello,
+    server::hello::FirstClientHello,
 };
 use bytes::Bytes;
 use core::future::{Future, Ready, ready};
@@ -208,12 +208,12 @@ impl<L: HelloLayers, Y: Synchronization> HelloLayers for PreopenedLayers<L, Y> {
 mod tests {
     use super::{AcceptedHello, HelloLayers, PassThroughLayers, PreopenedLayers};
     use crate::{
-        engine::{CryptoInput, CryptoLevel},
+        crypto_stream::{CryptoInput, CryptoLevel},
         message::{
             HandshakeType, MessageLimits, client_hello::codec::ReadClientHelloError,
             codec::ReadHandshakeMessageHostExt as _,
         },
-        server::engine::ReadFirstClientHello,
+        server::hello::ReadFirstClientHello,
         test_support::{VERSIONS, client_hello, extension, message, ready_now},
     };
     use bytes::BufMut;

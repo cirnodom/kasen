@@ -9,12 +9,12 @@ use core::{
     task::{Context, Poll, Waker},
 };
 use kasen_handshake::{
-    client::engine::ClientTransport,
-    engine::{CryptoInput, CryptoLevel, CryptoOutput, ResumptionScope},
+    client::handshake::ClientTransport,
+    crypto_stream::{CryptoInput, CryptoLevel, CryptoOutput},
     extension::OpaqueData,
+    resumption::ResumptionScope,
     server::{
-        engine::{Negotiated, ServerTransport},
-        handshake::FirstMessage,
+        handshake::{FirstMessage, Negotiated, ServerTransport},
         targets::SelectedTarget,
         ticket::TicketState,
     },

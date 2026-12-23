@@ -16,9 +16,9 @@ use core::{
 };
 use kasen_handshake::{
     alert::AlertDescription,
-    engine::HandshakeError,
+    handshake::HandshakeError,
     message::{HandshakeType, MessageLimits, codec::ReadHandshakeMessageError},
-    server::engine::{ReadFirstClientHello, ReadFirstClientHelloError},
+    server::hello::{ReadFirstClientHello, ReadFirstClientHelloError},
 };
 use nitori_call::{LentCall, Receiver as _};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -83,7 +83,7 @@ fn server_side(bytes: &[u8]) -> ServerSide {
 
 type FirstClientHelloEnd = ControlFlow<
     Result<
-        kasen_handshake::server::engine::FirstClientHello,
+        kasen_handshake::server::hello::FirstClientHello,
         HandshakeError<ReadFirstClientHelloError, common::streams::Fault>,
     >,
     !,

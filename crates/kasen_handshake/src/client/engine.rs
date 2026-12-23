@@ -3,11 +3,14 @@
 //! [`ClientHandshake`] is the start state of a TLS 1.3 handshake for a QUIC
 //! client connecting to a [`ServerTarget`], and implements
 //! [`ClientHandshakeSteps`]. Like the server's engine, it owns the backend
-//! and the client's capabilities, and each step receives the connection as
-//! one access, lent on every poll, whose family has the
-//! [`ClientHandshakeCapability`] (see [`engine`](crate::engine)): the
-//! CRYPTO streams and a [`ClientTransport`], which gives the client's
-//! transport parameters and checks the server's.
+//! and the client's capabilities, and each step is an async function that
+//! takes the state before it by value, receives the connection as one access,
+//! lent on every poll, whose family has the [`ClientHandshakeCapability`],
+//! and runs until the connection has something to do. That family has the
+//! [CRYPTO streams](crate::crypto_stream) and a [`ClientTransport`], which
+//! gives the client's transport parameters and checks the server's. The
+//! engine reads and writes the bytes of the current level only, and moves
+//! each stream to the next level as a separate step (RFC 9001 §4.1.3).
 //!
 //! The steps go:
 //!
@@ -63,8 +66,7 @@
 //! [`read_server_finished_step`], [`write_client_finished_step`] and
 //! [`read_tickets_step`]: `#[call]` generates their operation structs
 //! ([`WriteClientHelloStep`] and so on), each with a `new` constructor
-//! taking the state, and their extension traits. `#[capability]` generates
-//! `ClientTransportExt` and `ClientTransportViewExt`.
+//! taking the state, and their extension traits.
 
 // The generated items have no documentation comments; the module
 // documentation above describes them.
@@ -73,18 +75,18 @@
 use crate::{
     alert::CallsForAlert,
     cipher_suite::CipherSuite,
+    client::{
+        checks::{client_hello::EarlyDataOffered, server_hello::ServerHelloRead},
+        handshake::{
+            ClientAlertError, ClientHandshakeCapability, ClientHandshakeSettings, ClientTransport,
+            EncryptedExtensionsRead, ServerFinishedRead, ServerIdentity,
+        },
+    },
     crypto::TlsCrypto,
-    engine::{CryptoInput, CryptoOutput, HandshakeError, ResumptionScope},
-    extension::{OpaqueData, alpn::ProtocolName},
-    message::MessageLimits,
-    schedule::{Exporter, OneRttTrafficSecrets},
-    verify::SubjectPublicKey,
+    handshake::HandshakeError,
 };
-use bytes::Bytes;
-use core::pin::Pin;
-use nitori_call::{LentAccess, ReceiverFamily, call, capability};
+use nitori_call::{LentAccess, call};
 use nitori_crypto::NamedGroup;
-use nitori_io::{Read, Write};
 
 #[cfg(doc)]
 use crate::{
@@ -95,125 +97,15 @@ use crate::{
     verify::CertificateVerifier,
 };
 
-mod alerts;
 mod handshake;
 #[cfg(test)]
 mod tests;
 
-pub use super::checks::{
-    client_hello::EarlyDataOffered, encrypted_extensions::EarlyDataOutcome,
-    server_hello::ServerHelloRead,
-};
-pub use alerts::ClientAlertError;
 pub use handshake::{
     ClientHandshake, ClientHandshakeCompletedState, ClientHelloWrittenState,
     EncryptedExtensionsReadState, HelloRetryRequestReadState, RetriedClientHelloWrittenState,
     ServerFinishedReadState, ServerHelloReadState,
 };
-
-/// The connection's side of the transport parameters, as a client's
-/// handshake asks for it.
-#[capability]
-pub trait ClientTransport: ReceiverFamily {
-    /// A failure, such as TRANSPORT_PARAMETER_ERROR.
-    type Error;
-
-    /// The client's own transport parameters, for the ClientHello.
-    fn local<'v>(view: Pin<&mut Self::ReceiverView<'v>>) -> OpaqueData<Bytes>
-    where
-        Self: 'v;
-
-    /// Returns the [`ResumptionScope`] used to look up stored tickets for
-    /// this connection when building the ClientHello.
-    fn resumption_scope<'v>(view: Pin<&mut Self::ReceiverView<'v>>) -> ResumptionScope
-    where
-        Self: 'v;
-
-    /// Checks `peer`, the server's `quic_transport_parameters`, against
-    /// what the connection sent and received, such as the connection IDs
-    /// (RFC 9000 §7.3), records them, and returns the [`ResumptionScope`]
-    /// under which newly received tickets should be stored.
-    ///
-    /// # Errors
-    ///
-    /// As the implementation documents.
-    fn peer<'v>(
-        view: Pin<&mut Self::ReceiverView<'v>>,
-        peer: &[u8],
-    ) -> Result<ResumptionScope, Self::Error>
-    where
-        Self: 'v;
-}
-
-/// The fixed choices of a client's handshake.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClientHandshakeSettings {
-    /// The limits on the messages the client receives.
-    pub limits: MessageLimits,
-    /// Whether to offer 0-RTT when the ticket allows it.
-    pub early_data: bool,
-}
-
-impl Default for ClientHandshakeSettings {
-    fn default() -> Self {
-        Self {
-            limits: MessageLimits::default(),
-            early_data: true,
-        }
-    }
-}
-
-/// Who the server is, as the client knows it once the handshake completes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ServerIdentity {
-    /// The server authenticated in this handshake with the certificate of
-    /// this key, verified for the target.
-    Verified(SubjectPublicKey),
-    /// The server authenticated with the PSK of a ticket; the identity is
-    /// the one the connection of the ticket verified.
-    Resumed(SubjectPublicKey),
-}
-
-/// Everything a client's handshake asks of the connection, on one family:
-/// the CRYPTO bytes it reads and writes, the moves of their levels, and the
-/// transport parameters.
-///
-/// It is implemented for every family with [`CryptoInput`],
-/// [`CryptoOutput`] and [`ClientTransport`] whose failures to read, to move
-/// the input's level and to write convert into the error of
-/// [`ClientTransport`]; the three conversions are its methods.
-pub trait ClientHandshakeCapability: CryptoInput + CryptoOutput + ClientTransport {
-    /// Converts a failure to read CRYPTO bytes.
-    fn convert_read_error(error: <Self as Read>::Error) -> <Self as ClientTransport>::Error;
-
-    /// Converts a failure to move the input to a level.
-    fn convert_level_error(
-        error: <Self as CryptoInput>::LevelError,
-    ) -> <Self as ClientTransport>::Error;
-
-    /// Converts a failure to write CRYPTO bytes.
-    fn convert_write_error(error: <Self as Write<()>>::Error) -> <Self as ClientTransport>::Error;
-}
-
-impl<W> ClientHandshakeCapability for W
-where
-    W: CryptoInput + CryptoOutput + ClientTransport,
-    <W as Read>::Error: Into<<W as ClientTransport>::Error>,
-    <W as CryptoInput>::LevelError: Into<<W as ClientTransport>::Error>,
-    <W as Write<()>>::Error: Into<<W as ClientTransport>::Error>,
-{
-    fn convert_read_error(error: <W as Read>::Error) -> <W as ClientTransport>::Error {
-        error.into()
-    }
-
-    fn convert_level_error(error: <W as CryptoInput>::LevelError) -> <W as ClientTransport>::Error {
-        error.into()
-    }
-
-    fn convert_write_error(error: <W as Write<()>>::Error) -> <W as ClientTransport>::Error {
-        error.into()
-    }
-}
 
 /// The steps of a client's handshake, implemented by the engine's start
 /// state.
@@ -379,27 +271,6 @@ pub enum ServerHelloReadOutcome<R, S> {
     HelloRetryRequest(HelloRetryRequestRead, R),
     /// The server sent a ServerHello with Handshake traffic secrets.
     ServerHello(ServerHelloRead, S),
-}
-
-/// What [`ClientHandshakeSteps::read_encrypted_extensions`] returns:
-/// the negotiated application protocol and the 0-RTT outcome.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EncryptedExtensionsRead {
-    /// The application protocol the server selected, if any.
-    pub application_protocol: Option<ProtocolName<Bytes>>,
-    /// Whether offered 0-RTT was accepted or rejected (RFC 9001 §4.6.2, §5.6).
-    pub early_data: EarlyDataOutcome,
-}
-
-/// What [`ClientHandshakeSteps::read_server_finished`] returns: the
-/// 1-RTT traffic secrets, exporter and authenticated server identity.
-pub struct ServerFinishedRead<C: TlsCrypto> {
-    /// The 1-RTT traffic secrets.
-    pub secrets: OneRttTrafficSecrets,
-    /// The connection's exporter.
-    pub exporter: Exporter<C>,
-    /// How the server authenticated and its public key.
-    pub identity: ServerIdentity,
 }
 
 /// A step of a client's handshake as an operation: see

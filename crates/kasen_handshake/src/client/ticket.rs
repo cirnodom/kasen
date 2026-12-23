@@ -12,9 +12,9 @@ use crate::{
     cipher_suite::CipherSuite,
     client::ServerTarget,
     clock::{Clock, elapsed},
-    engine::ResumptionScope,
     extension::alpn::ProtocolName,
     message::new_session_ticket::TicketLifetime,
+    resumption::ResumptionScope,
     schedule::ResumptionPsk,
     verify::SubjectPublicKey,
 };
@@ -256,7 +256,7 @@ mod tests {
     use super::{ClientTicketStore, StoredTicket, TakeOnceTicketMap};
     use crate::{
         cipher_suite::CipherSuite, client::ServerTarget, clock::ManualClock,
-        engine::ResumptionScope, message::new_session_ticket::TicketLifetime,
+        message::new_session_ticket::TicketLifetime, resumption::ResumptionScope,
         schedule::ResumptionPsk, verify::SubjectPublicKey,
     };
     use bytes::Bytes;

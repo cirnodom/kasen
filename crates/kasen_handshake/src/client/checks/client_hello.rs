@@ -8,7 +8,6 @@ use crate::{
     clock::Clock,
     code_point::{ByteCodePointList, CodePointList},
     crypto::TlsCrypto,
-    engine::encode,
     extension::pre_shared_key::InvalidOfferedPsksError,
     extension::{
         ExtensionType, OpaqueData,
@@ -19,6 +18,7 @@ use crate::{
         psk_key_exchange_modes::PskKeyExchangeMode,
         server_name::ServerName,
     },
+    message::encode,
     message::{
         HelloRandom, LegacySessionId,
         client_hello::{

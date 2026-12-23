@@ -5,12 +5,12 @@ use crate::{
     alert::CallsForAlert,
     clock::Clock,
     crypto::TlsCrypto,
-    engine::{
-        CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, HandshakeError,
-        LegacySessionIdError,
-    },
+    crypto_stream::{CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _},
     extension::{early_data::MaxEarlyDataSize, key_share::KeyShareEntry},
-    handshake::{ProtocolConfiguration, ReturnedHandshakeError, RunHandshakeError},
+    handshake::{
+        HandshakeError, LegacySessionIdError, ProtocolConfiguration, ReturnedHandshakeError,
+        RunHandshakeError,
+    },
     key_log::{KeyLog, KeyLogLabel},
     message::{
         HandshakeMessage, HelloRandom, MessageLimits, ReceivedMessageType,
@@ -33,17 +33,14 @@ use crate::{
     schedule::ResumptionSecret,
     server::{
         choice::ParameterChoice,
-        engine::{
-            FirstClientHello, Negotiated, ServerAlertError, ServerHandshakeCapability,
-            ServerHandshakeCompleted, ServerHelloWritten, ServerTransport, ServerTransportExt as _,
-            TicketIssueError, read_first_client_hello,
-        },
         handshake::{
-            FirstMessage, RunServerHandshakeError, ServerConnection, ServerHandshakeConfiguration,
-            ServerHandshakeConfigurationError, SharedServerAlertError, TicketIssueFailureObserver,
-            check_configuration,
+            FirstMessage, Negotiated, RunServerHandshakeError, ServerAlertError, ServerConnection,
+            ServerHandshakeCapability, ServerHandshakeCompleted, ServerHandshakeConfiguration,
+            ServerHandshakeConfigurationError, ServerHelloWritten, ServerTransport,
+            ServerTransportExt as _, SharedServerAlertError, TicketIssueError,
+            TicketIssueFailureObserver, check_configuration,
         },
-        hello::CheckedClientHello,
+        hello::{CheckedClientHello, FirstClientHello, read_first_client_hello},
         identity::CertificateSelection,
         layers::{AcceptedHello, HelloLayers},
         peer::PeerAuthentication,

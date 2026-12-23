@@ -3,20 +3,26 @@
 
 use super::streams::TicketOutcome;
 use kasen_handshake::{
-    client::engine::{
-        ClientHandshakeCapability, ClientHandshakeSteps, ClientTransport, EarlyDataOffered,
-        EncryptedExtensionsRead, ServerFinishedRead, ServerHelloRead, ServerHelloReadOutcome,
+    client::{
+        checks::{client_hello::EarlyDataOffered, server_hello::ServerHelloRead},
+        engine::{ClientHandshakeSteps, ServerHelloReadOutcome},
+        handshake::{
+            ClientHandshakeCapability, ClientTransport, EncryptedExtensionsRead, ServerFinishedRead,
+        },
     },
     crypto::TlsCrypto,
-    engine::HandshakeError,
+    handshake::HandshakeError,
     message::MessageLimits,
     schedule::OneRttSendTrafficSecret,
-    server::engine::{
-        FirstClientHello, ServerHandshakeCapability, ServerHandshakeCompleted,
-        ServerHandshakeSteps, ServerHelloWriteOutcome, ServerHelloWritten, ServerTransport,
-        TicketIssueError, TicketWriteOutcome, read_first_client_hello,
+    server::{
+        engine::{ServerHandshakeSteps, ServerHelloWriteOutcome, TicketWriteOutcome},
+        handshake::{
+            ServerHandshakeCapability, ServerHandshakeCompleted, ServerHelloWritten,
+            ServerTransport, TicketIssueError,
+        },
+        hello::{FirstClientHello, read_first_client_hello},
+        ticket::SealTicketError,
     },
-    server::ticket::SealTicketError,
 };
 use nitori_call::{LentAccess, call};
 use std::sync::{Arc, Mutex};

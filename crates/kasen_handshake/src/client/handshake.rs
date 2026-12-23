@@ -11,23 +11,30 @@
 //! [`check_configuration`] is the check it makes before anything else, for a
 //! handshake function written outside the crate.
 
-// As in the module `engine`.
+// The items `#[capability]` generates have no documentation comments; the
+// traits describe their methods.
 #![allow(missing_docs)]
 
 use crate::{
     client::{
         ServerTarget,
-        engine::{
-            ClientAlertError, ClientHandshakeCapability, ClientHandshakeSettings, ClientTransport,
-            EarlyDataOffered, EncryptedExtensionsRead, ServerFinishedRead, ServerHelloRead,
+        checks::{
+            client_hello::EarlyDataOffered, encrypted_extensions::EarlyDataOutcome,
+            server_hello::ServerHelloRead,
         },
         offering::{InvalidOfferError, Offer, Offering},
     },
     crypto::TlsCrypto,
-    engine::{CryptoLevel, HandshakeError},
-    extension::alpn::ProtocolNameList,
-    handshake::{CryptoReceiveWindow, ReturnedHandshakeError, RunHandshakeError},
-    verify::CertificateVerifier,
+    crypto_stream::{CryptoInput, CryptoLevel, CryptoOutput},
+    extension::{
+        OpaqueData,
+        alpn::{ProtocolName, ProtocolNameList},
+    },
+    handshake::{CryptoReceiveWindow, HandshakeError, ReturnedHandshakeError, RunHandshakeError},
+    message::MessageLimits,
+    resumption::ResumptionScope,
+    schedule::{Exporter, OneRttTrafficSecrets},
+    verify::{CertificateVerifier, SubjectPublicKey},
 };
 use alloc::sync::Arc;
 use bytes::Bytes;
@@ -35,13 +42,120 @@ use core::{
     pin::Pin,
     task::{Context, Poll},
 };
-use nitori_call::{LentAccess, ReceiverAccess, capability};
+use nitori_call::{LentAccess, ReceiverAccess, ReceiverFamily, capability};
 use nitori_crypto::AeadAlgorithm;
+use nitori_io::{Read, Write};
 use snafu::{ResultExt, Snafu};
 
+mod alerts;
 mod function;
 
+pub use alerts::ClientAlertError;
 pub use function::handshake;
+
+/// The connection's side of the transport parameters, as a client's
+/// handshake asks for it.
+#[capability]
+pub trait ClientTransport: ReceiverFamily {
+    /// A failure, such as TRANSPORT_PARAMETER_ERROR.
+    type Error;
+
+    /// The client's own transport parameters, for the ClientHello.
+    fn local<'v>(view: Pin<&mut Self::ReceiverView<'v>>) -> OpaqueData<Bytes>
+    where
+        Self: 'v;
+
+    /// Returns the [`ResumptionScope`] used to look up stored tickets for
+    /// this connection when building the ClientHello.
+    fn resumption_scope<'v>(view: Pin<&mut Self::ReceiverView<'v>>) -> ResumptionScope
+    where
+        Self: 'v;
+
+    /// Checks `peer`, the server's `quic_transport_parameters`, against
+    /// what the connection sent and received, such as the connection IDs
+    /// (RFC 9000 §7.3), records them, and returns the [`ResumptionScope`]
+    /// under which newly received tickets should be stored.
+    ///
+    /// # Errors
+    ///
+    /// As the implementation documents.
+    fn peer<'v>(
+        view: Pin<&mut Self::ReceiverView<'v>>,
+        peer: &[u8],
+    ) -> Result<ResumptionScope, Self::Error>
+    where
+        Self: 'v;
+}
+
+/// The fixed choices of a client's handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClientHandshakeSettings {
+    /// The limits on the messages the client receives.
+    pub limits: MessageLimits,
+    /// Whether to offer 0-RTT when the ticket allows it.
+    pub early_data: bool,
+}
+
+impl Default for ClientHandshakeSettings {
+    fn default() -> Self {
+        Self {
+            limits: MessageLimits::default(),
+            early_data: true,
+        }
+    }
+}
+
+/// Who the server is, as the client knows it once the handshake completes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerIdentity {
+    /// The server authenticated in this handshake with the certificate of
+    /// this key, verified for the target.
+    Verified(SubjectPublicKey),
+    /// The server authenticated with the PSK of a ticket; the identity is
+    /// the one the connection of the ticket verified.
+    Resumed(SubjectPublicKey),
+}
+
+/// Everything a client's handshake asks of the connection, on one family:
+/// the CRYPTO bytes it reads and writes, the moves of their levels, and the
+/// transport parameters.
+///
+/// It is implemented for every family with [`CryptoInput`],
+/// [`CryptoOutput`] and [`ClientTransport`] whose failures to read, to move
+/// the input's level and to write convert into the error of
+/// [`ClientTransport`]; the three conversions are its methods.
+pub trait ClientHandshakeCapability: CryptoInput + CryptoOutput + ClientTransport {
+    /// Converts a failure to read CRYPTO bytes.
+    fn convert_read_error(error: <Self as Read>::Error) -> <Self as ClientTransport>::Error;
+
+    /// Converts a failure to move the input to a level.
+    fn convert_level_error(
+        error: <Self as CryptoInput>::LevelError,
+    ) -> <Self as ClientTransport>::Error;
+
+    /// Converts a failure to write CRYPTO bytes.
+    fn convert_write_error(error: <Self as Write<()>>::Error) -> <Self as ClientTransport>::Error;
+}
+
+impl<W> ClientHandshakeCapability for W
+where
+    W: CryptoInput + CryptoOutput + ClientTransport,
+    <W as Read>::Error: Into<<W as ClientTransport>::Error>,
+    <W as CryptoInput>::LevelError: Into<<W as ClientTransport>::Error>,
+    <W as Write<()>>::Error: Into<<W as ClientTransport>::Error>,
+{
+    fn convert_read_error(error: <W as Read>::Error) -> <W as ClientTransport>::Error {
+        error.into()
+    }
+
+    fn convert_level_error(error: <W as CryptoInput>::LevelError) -> <W as ClientTransport>::Error {
+        error.into()
+    }
+
+    fn convert_write_error(error: <W as Write<()>>::Error) -> <W as ClientTransport>::Error {
+        error.into()
+    }
+}
 
 /// Everything the client's handshake function asks of the connection: beyond
 /// the CRYPTO bytes and the transport parameters, what the connection takes
@@ -152,6 +266,29 @@ pub trait ClientConnection<C: TlsCrypto, F>:
         error: &HandshakeError<F, <Self as ClientTransport>::Error>,
     ) where
         Self: 'v;
+}
+
+/// What a client's handshake has once it has read EncryptedExtensions, which
+/// [`ClientConnection::complete`] takes: the negotiated application protocol
+/// and the 0-RTT outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncryptedExtensionsRead {
+    /// The application protocol the server selected, if any.
+    pub application_protocol: Option<ProtocolName<Bytes>>,
+    /// Whether offered 0-RTT was accepted or rejected (RFC 9001 §4.6.2, §5.6).
+    pub early_data: EarlyDataOutcome,
+}
+
+/// What a client's handshake has once it has verified the server's Finished,
+/// which [`ClientConnection::complete`] takes: the 1-RTT traffic secrets,
+/// exporter and authenticated server identity.
+pub struct ServerFinishedRead<C: TlsCrypto> {
+    /// The 1-RTT traffic secrets.
+    pub secrets: OneRttTrafficSecrets,
+    /// The connection's exporter.
+    pub exporter: Exporter<C>,
+    /// How the server authenticated and its public key.
+    pub identity: ServerIdentity,
 }
 
 /// What a client's handshake is run with.

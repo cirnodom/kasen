@@ -3,11 +3,16 @@
 //! [`ServerHandshake`] is the start state of a TLS 1.3 handshake for a QUIC
 //! server, from the ClientHello to the session tickets, and implements
 //! [`ServerHandshakeSteps`]. It owns the backend and the server's
-//! capabilities. Each step receives the connection as one access, lent on
-//! every poll, whose family has the [`ServerHandshakeCapability`] (see
-//! [`engine`](crate::engine)): the CRYPTO streams and a [`ServerTransport`],
-//! whose [`ServerTransport::negotiate`] checks the client's transport
-//! parameters and gives the server's own.
+//! capabilities. Each step is an async function that takes the state before
+//! it by value and runs until the connection has something to do: it returns
+//! what the connection installs with the state of the next step. A step
+//! receives the connection as one access, lent on every poll, whose family has
+//! the [`ServerHandshakeCapability`]: the
+//! [CRYPTO streams](crate::crypto_stream) and a [`ServerTransport`], whose
+//! [`ServerTransport::negotiate`] checks the client's transport parameters
+//! and gives the server's own. The engine reads and writes the bytes of the
+//! current level only, and moves each stream to the next level as a separate
+//! step (RFC 9001 §4.1.3).
 //!
 //! The first ClientHello is read before the engine runs, by
 //! [`read_first_client_hello`]: it needs only the limits on messages, not
@@ -60,277 +65,49 @@
 //! configurations, and a peer authentication whose request, are
 //! [`!`], so those steps have no values to act on.
 //!
-//! [`read_first_client_hello`] is a `nitori_call` operation, and `#[call]`
-//! generates [`ReadFirstClientHello`] and its extension trait.
-//! `#[call]` cannot be written on the methods of a trait. Each step is also
+//! Each step is also
 //! a `nitori_call` operation for every [`ServerHandshakeSteps`], through
 //! [`write_server_hello_step`], [`read_retried_client_hello_step`],
 //! [`write_retried_server_hello_step`], [`write_server_finished_step`],
 //! [`read_client_finished_step`] and [`write_next_ticket_step`]: `#[call]`
 //! generates their operation structs ([`WriteServerHelloStep`] and so on),
 //! each with a `new` constructor taking the state, and their extension
-//! traits. `#[capability]` generates `ServerTransportExt` and
-//! `ServerTransportViewExt`.
+//! traits. `#[call]` cannot be written on the methods of a trait.
 
 // The generated items have no documentation comments; the module
 // documentation above describes them.
 #![allow(missing_docs)]
 
 use crate::{
-    alert::{AlertDescription, CallsForAlert},
+    alert::CallsForAlert,
     cipher_suite::CipherSuite,
     crypto::TlsCrypto,
-    engine::{CryptoInput, CryptoOutput, HandshakeError, LegacySessionIdError, ResumptionScope},
-    extension::OpaqueData,
-    message::{
-        HandshakeMessage, MessageLimits, ReceivedMessageType,
-        client_hello::{
-            ClientHello,
-            codec::{ReadClientHelloError, read_client_hello},
+    handshake::HandshakeError,
+    schedule::OneRttSendTrafficSecret,
+    server::{
+        handshake::{
+            Negotiated, ServerAlertError, ServerHandshakeCapability, ServerHandshakeCompleted,
+            ServerHandshakeSettings, ServerHelloWritten, ServerTransport, TicketIssueError,
         },
-        codec::{ReadHandshakeMessageError, read_expected_handshake_message},
+        hello::{FirstClientHello, ReadFirstClientHelloError, check_session_id},
+        targets::SelectedTarget,
     },
-    schedule::{
-        Exporter, HandshakeTrafficSecrets, OneRttReceiveTrafficSecret, OneRttSendTrafficSecret,
-        ZeroRttReceiveTrafficSecret,
-    },
-    server::{targets::SelectedTarget, ticket::TicketState},
 };
-use bytes::Bytes;
-use core::{pin::Pin, time::Duration};
-use nitori_call::{LentAccess, ReceiverFamily, call, capability};
-use nitori_crypto::{AeadAlgorithm, NamedGroup, RandomError};
-use nitori_io::{Read, Write};
-use snafu::Snafu;
+use nitori_call::{LentAccess, call};
+use nitori_crypto::NamedGroup;
 
-mod alerts;
+#[cfg(doc)]
+use crate::server::hello::read_first_client_hello;
+
 mod handshake;
 
-pub use alerts::ServerAlertError;
 pub use handshake::{
     HelloRetryRequestWrittenState, RetriedClientHelloReadState, ServerFinishedWrittenState,
     ServerHandshake, ServerHandshakeCompletedState, ServerHelloWrittenState,
 };
 
-/// The connection's side of the transport parameters, as a server's
-/// handshake asks for it.
-///
-/// `T` is the type of the server's selected target.
-#[capability]
-pub trait ServerTransport<T>: ReceiverFamily {
-    /// A failure, such as TRANSPORT_PARAMETER_ERROR.
-    type Error;
-
-    /// Returns the [`ResumptionScope`] used by the current connection to open
-    /// tickets offered by the client.
-    fn resumption_scope<'v>(view: Pin<&mut Self::ReceiverView<'v>>) -> ResumptionScope
-    where
-        Self: 'v;
-
-    /// Checks `peer`, the client's `quic_transport_parameters`, records
-    /// what the connection learns from them, and gives the server's own,
-    /// for `selected`, the target and application protocol. `resumed` is
-    /// what the ticket the server resumes with recorded, against which the
-    /// connection decides whether 0-RTT is compatible (RFC 9000 §7.4.1,
-    /// RFC 9001 §4.6.3).
-    ///
-    /// # Errors
-    ///
-    /// As the implementation documents.
-    fn negotiate<'v>(
-        view: Pin<&mut Self::ReceiverView<'v>>,
-        peer: &[u8],
-        selected: &SelectedTarget<T>,
-        resumed: Option<&TicketState<T>>,
-    ) -> Result<Negotiated, Self::Error>
-    where
-        Self: 'v;
-}
-
-/// What the connection answers to [`ServerTransport::negotiate`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Negotiated {
-    /// The server's own transport parameters, for EncryptedExtensions.
-    pub local: OpaqueData<Bytes>,
-    /// Whether the connection accepts 0-RTT with the ticket: its transport
-    /// parameters and the application's configuration are compatible with
-    /// what the ticket recorded, and `local` does not lower the limits
-    /// 0-RTT relies on. Without a ticket it is not read.
-    pub early_data: bool,
-    /// The [`ResumptionScope`] negotiated after the handshake to issue new
-    /// tickets under, which will be written into
-    /// [`Resumable::scope`](crate::server::ticket::Resumable::scope).
-    pub resumption_scope: ResumptionScope,
-}
-
-/// The fixed choices of a server's handshake.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ServerHandshakeSettings {
-    /// The limits on the messages the server receives after the first
-    /// ClientHello, which [`read_first_client_hello`] reads with limits of
-    /// its own.
-    pub limits: MessageLimits,
-    /// How far the age a client states for its ticket may be from the age
-    /// the server measures for 0-RTT to be admitted (RFC 9846 §8.3); 10
-    /// seconds by default.
-    pub ticket_age_tolerance: Duration,
-    /// The maximum time after a full authentication that resumed
-    /// connections may continue to resume or issue tickets without
-    /// re-authenticating; 7 days by default, or `None` for no limit.
-    pub max_resumption_lifetime: Option<Duration>,
-}
-
-impl ServerHandshakeSettings {
-    /// The default maximum time over which resumed connections can continue
-    /// to issue new tickets without re-authenticating: 7 days.
-    pub const DEFAULT_MAX_RESUMPTION_LIFETIME: Duration = Duration::from_secs(7 * 86_400);
-}
-
-impl Default for ServerHandshakeSettings {
-    fn default() -> Self {
-        Self {
-            limits: MessageLimits::default(),
-            ticket_age_tolerance: Duration::from_secs(10),
-            max_resumption_lifetime: Some(Self::DEFAULT_MAX_RESUMPTION_LIFETIME),
-        }
-    }
-}
-
-/// Everything a server's handshake asks of the connection, on one family:
-/// the CRYPTO bytes it reads and writes, the moves of their levels, and the
-/// transport parameters.
-///
-/// `T` is the type of the server's selected target. It is implemented for
-/// every family with [`CryptoInput`], [`CryptoOutput`] and
-/// [`ServerTransport`] whose failures to read, to move the input's level and
-/// to write convert into the error of [`ServerTransport`]; the three
-/// conversions are its methods.
-pub trait ServerHandshakeCapability<T>: CryptoInput + CryptoOutput + ServerTransport<T> {
-    /// Converts a failure to read CRYPTO bytes.
-    fn convert_read_error(error: <Self as Read>::Error) -> <Self as ServerTransport<T>>::Error;
-
-    /// Converts a failure to move the input to a level.
-    fn convert_level_error(
-        error: <Self as CryptoInput>::LevelError,
-    ) -> <Self as ServerTransport<T>>::Error;
-
-    /// Converts a failure to write CRYPTO bytes.
-    fn convert_write_error(
-        error: <Self as Write<()>>::Error,
-    ) -> <Self as ServerTransport<T>>::Error;
-}
-
-impl<T, W> ServerHandshakeCapability<T> for W
-where
-    W: CryptoInput + CryptoOutput + ServerTransport<T>,
-    <W as Read>::Error: Into<<W as ServerTransport<T>>::Error>,
-    <W as CryptoInput>::LevelError: Into<<W as ServerTransport<T>>::Error>,
-    <W as Write<()>>::Error: Into<<W as ServerTransport<T>>::Error>,
-{
-    fn convert_read_error(error: <W as Read>::Error) -> <W as ServerTransport<T>>::Error {
-        error.into()
-    }
-
-    fn convert_level_error(
-        error: <W as CryptoInput>::LevelError,
-    ) -> <W as ServerTransport<T>>::Error {
-        error.into()
-    }
-
-    fn convert_write_error(error: <W as Write<()>>::Error) -> <W as ServerTransport<T>>::Error {
-        error.into()
-    }
-}
-
-/// The first ClientHello of a connection, read at Initial by
-/// [`read_first_client_hello`]: the message as it arrived and the
-/// ClientHello decoded from it.
-///
-/// Its legacy_session_id is empty, as QUIC requires (RFC 9001 §8.4).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FirstClientHello {
-    encoded: HandshakeMessage,
-    client_hello: ClientHello<Bytes>,
-}
-
-impl FirstClientHello {
-    /// The message as it arrived, which goes into the transcript.
-    pub const fn encoded(&self) -> &HandshakeMessage {
-        &self.encoded
-    }
-
-    /// The ClientHello decoded from [`FirstClientHello::encoded`].
-    pub const fn client_hello(&self) -> &ClientHello<Bytes> {
-        &self.client_hello
-    }
-
-    /// The message and the ClientHello decoded from it.
-    pub fn into_parts(self) -> (HandshakeMessage, ClientHello<Bytes>) {
-        (self.encoded, self.client_hello)
-    }
-}
-
-/// How reading the first ClientHello fails with an alert.
-#[derive(Debug, Snafu)]
-pub enum ReadFirstClientHelloError {
-    /// The handshake message could not be collected.
-    #[snafu(display("handshake message read failed"))]
-    Message {
-        /// The failure.
-        source: ReadHandshakeMessageError<!>,
-    },
-    /// The message is not a ClientHello that could be read.
-    #[snafu(display("ClientHello read failed"))]
-    ClientHello {
-        /// The failure.
-        source: ReadClientHelloError,
-    },
-}
-
-impl CallsForAlert for ReadFirstClientHelloError {
-    /// The alert of the source.
-    fn alert(&self) -> AlertDescription {
-        match self {
-            Self::Message { source } => source.alert(),
-            Self::ClientHello { source } => source.alert(),
-        }
-    }
-}
-
-/// Reads the first ClientHello of a connection from the CRYPTO bytes at
-/// Initial, within `limits`.
-///
-/// It needs nothing of the engine, so a server can read the ClientHello
-/// before it builds the engine, and hand it to
-/// [`ServerHandshakeSteps::write_server_hello`]. A ClientHello sent again
-/// after a HelloRetryRequest is read by
-/// [`ServerHandshakeSteps::read_retried_client_hello`].
-///
-/// # Errors
-///
-/// [`HandshakeError::Alert`] when the message cannot be collected or is not
-/// a ClientHello, [`HandshakeError::ProtocolViolation`] when its
-/// legacy_session_id is not empty, and [`HandshakeError::Transport`] with
-/// the failure of the input.
-#[call]
-pub async fn read_first_client_hello<W: CryptoInput>(
-    host: &mut impl LentAccess<Family = W>,
-    limits: MessageLimits,
-) -> Result<FirstClientHello, HandshakeError<ReadFirstClientHelloError, <W as Read>::Error>> {
-    let encoded =
-        read_expected_handshake_message(host, limits, None, &[ReceivedMessageType::ClientHello])
-            .await
-            .map_err(|error| match error.split_host_error() {
-                Ok(source) => alert(ReadFirstClientHelloError::Message { source }),
-                Err(source) => HandshakeError::Transport { source },
-            })?;
-    let client_hello = read_client_hello(&mut encoded.encoded().clone())
-        .map_err(|source| alert(ReadFirstClientHelloError::ClientHello { source }))?;
-    check_session_id(&client_hello)?;
-    Ok(FirstClientHello {
-        encoded,
-        client_hello,
-    })
+fn alert<F, E>(source: F) -> HandshakeError<F, E> {
+    HandshakeError::Alert { source }
 }
 
 /// The steps of a server's handshake, implemented by the engine's start
@@ -507,40 +284,6 @@ pub enum ServerHelloWriteOutcome<T, R, S> {
     ServerHello(ServerHelloWritten<T>, S),
 }
 
-/// What [`ServerHandshakeSteps::write_server_hello`] or
-/// [`ServerHandshakeSteps::write_retried_server_hello`] returns: the Handshake
-/// traffic secrets, the selected target with its application protocol and,
-/// when the server admitted 0-RTT, the secret to receive 0-RTT with.
-///
-/// `T` is the type of the selected target.
-#[doc(alias = "HandshakeTrafficSecrets")]
-pub struct ServerHelloWritten<T> {
-    /// The AEAD of the cipher suite, for every secret of the handshake.
-    pub aead: AeadAlgorithm,
-    /// The Handshake traffic secrets.
-    pub secrets: HandshakeTrafficSecrets,
-    /// The selected target and application protocol, which hold for the
-    /// rest of the handshake.
-    pub selected: SelectedTarget<T>,
-    /// The 0-RTT secret, `None` when 0-RTT is not admitted.
-    pub zero_rtt: Option<ZeroRttReceiveTrafficSecret>,
-}
-
-/// What [`ServerHandshakeSteps::read_client_finished`] returns: the client's
-/// Finished is verified, and the handshake is complete.
-///
-/// `C` is the backend and `T` the type of the selected target.
-pub struct ServerHandshakeCompleted<C: TlsCrypto, T> {
-    /// The client's 1-RTT secret, the server's to receive with.
-    pub one_rtt_receive: OneRttReceiveTrafficSecret,
-    /// The exporter of the connection.
-    pub exporter: Exporter<C>,
-    /// The selected target and application protocol.
-    pub selected: SelectedTarget<T>,
-    /// Whether the server authenticated with the PSK of a ticket.
-    pub resumed: bool,
-}
-
 /// A step of a server's handshake as an operation: see
 /// [`ServerHandshakeSteps::write_server_hello`].
 ///
@@ -689,24 +432,6 @@ where
     E::write_next_ticket(state, host).await
 }
 
-/// How issuing a single session ticket failed without closing the connection.
-#[derive(Debug, Snafu)]
-#[snafu(module(ticket_issue_error), visibility(pub(crate)))]
-pub enum TicketIssueError<K> {
-    /// The backend gave no random bytes for `ticket_age_add`.
-    #[snafu(display("ticket random generation failed"))]
-    Random {
-        /// The failure.
-        source: RandomError,
-    },
-    /// The ticket policy could not seal the ticket.
-    #[snafu(display("ticket sealing failed"))]
-    Seal {
-        /// The failure.
-        source: K,
-    },
-}
-
 /// The outcome of trying to issue one session ticket in
 /// [`ServerHandshakeSteps::write_next_ticket`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -715,18 +440,4 @@ pub enum TicketWriteOutcome<E> {
     Issued,
     /// Issuing this ticket failed and was skipped; the connection stays open.
     Failed(E),
-}
-
-fn alert<F, E>(source: F) -> HandshakeError<F, E> {
-    HandshakeError::Alert { source }
-}
-
-/// Checks that a ClientHello does not ask for the middlebox compatibility
-/// mode (RFC 9001 §8.4).
-fn check_session_id<F, E>(hello: &ClientHello<Bytes>) -> Result<(), HandshakeError<F, E>> {
-    LegacySessionIdError::check(*hello.legacy_session_id()).map_err(|source| {
-        HandshakeError::ProtocolViolation {
-            source: source.into(),
-        }
-    })
 }

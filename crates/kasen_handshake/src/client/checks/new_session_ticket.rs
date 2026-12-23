@@ -6,8 +6,8 @@ use crate::{
     cipher_suite::CipherSuite,
     client::ticket::StoredTicket,
     crypto::TlsCrypto,
-    engine::{MaxEarlyDataSizeError, ProtocolViolationError},
     extension::alpn::ProtocolName,
+    handshake::{MaxEarlyDataSizeError, ProtocolViolationError},
     message::{
         HandshakeMessage, HandshakeType,
         new_session_ticket::{

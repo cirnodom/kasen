@@ -13,15 +13,14 @@ use crate::{
         },
     },
     crypto::TlsCrypto,
-    engine::{
-        CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, HandshakeError, ResumptionScope,
-        split_write,
-    },
+    crypto_stream::{CryptoInputExt as _, CryptoLevel, CryptoOutputExt as _, split_write},
     extension::alpn::{ProtocolName, ProtocolNameList},
+    handshake::HandshakeError,
     message::{
         HandshakeMessage, HelloRandom, MessageLimits, ReceivedMessageType,
         codec::read_expected_handshake_message,
     },
+    resumption::ResumptionScope,
     role::Client,
     schedule::{MainSecret, ResumptionSecret},
     verify::SubjectPublicKey,

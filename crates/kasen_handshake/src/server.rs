@@ -33,7 +33,7 @@
 //! What the types do not hold a handshake function to:
 //!
 //! - check the legacy_session_id of the second ClientHello as received, with
-//!   [`LegacySessionIdError::check`](crate::engine::LegacySessionIdError::check),
+//!   [`LegacySessionIdError::check`](crate::handshake::LegacySessionIdError::check),
 //!   before the layers open it;
 //! - read only the messages expected next, with
 //!   [`read_expected_handshake_message`](crate::message::codec::read_expected_handshake_message);
@@ -125,8 +125,8 @@ pub use handshake::handshake;
 /// use kasen_handshake::{
 ///     clock::Clock,
 ///     crypto::TlsCrypto,
-///     engine::ResumptionScope,
 ///     extension::pre_shared_key::PskIndex,
+///     resumption::ResumptionScope,
 ///     server::{resumption::VerifiedResumption, selection::RetryRequest, ticket::Opened},
 /// };
 ///
@@ -172,8 +172,8 @@ pub use handshake::handshake;
 /// use kasen_handshake::{
 ///     clock::Clock,
 ///     crypto::TlsCrypto,
-///     engine::ResumptionScope,
 ///     extension::pre_shared_key::PskIndex,
+///     resumption::ResumptionScope,
 ///     server::{resumption::VerifiedResumption, selection::Selection, ticket::Opened},
 /// };
 ///
@@ -222,7 +222,7 @@ pub use handshake::handshake;
 /// use kasen_handshake::{
 ///     clock::Clock,
 ///     crypto::TlsCrypto,
-///     server::{engine::Negotiated, resumption::VerifiedResumption, ticket::Opened},
+///     server::{handshake::Negotiated, resumption::VerifiedResumption, ticket::Opened},
 /// };
 ///
 /// fn twice<C: TlsCrypto + Clone, O: Opened<()>>(
@@ -255,11 +255,11 @@ pub use handshake::handshake;
 /// use kasen_handshake::{
 ///     clock::Clock,
 ///     crypto::TlsCrypto,
-///     engine::ResumptionScope,
 ///     extension::pre_shared_key::PskIndex,
+///     resumption::ResumptionScope,
 ///     server::{
 ///         choice::ParameterChoice,
-///         engine::Negotiated,
+///         handshake::Negotiated,
 ///         hello::CheckedClientHello,
 ///         layers::AcceptedHello,
 ///         resumption::{ResumptionDecision, VerifiedResumption},

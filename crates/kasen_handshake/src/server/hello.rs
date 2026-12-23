@@ -2,13 +2,16 @@
 //!
 //! [`CheckedClientHello::check`] is the only way to the value that the rest
 //! of a server's checks take: [`Selection`](crate::server::selection::Selection)
-//! is made from it, and so is every key of the handshake. It checks one
+//! is made from it, and so is every key of the handshake. The check is of one
 //! message; it reads and writes nothing.
+//!
+//! [`read_first_client_hello`] reads the first ClientHello of a connection
+//! from the CRYPTO bytes.
 
 use crate::{
     alert::AlertDescription,
-    engine::LegacySessionIdError,
     extension::{pre_shared_key::OfferedPsks, psk_key_exchange_modes::PskKeyExchangeMode},
+    handshake::LegacySessionIdError,
     message::{
         HandshakeMessage,
         client_hello::{ClientHello, ClientHelloExtension},
@@ -19,6 +22,11 @@ use crate::{
 use bytes::Bytes;
 use nitori_crypto::SignatureScheme;
 use snafu::Snafu;
+
+mod first;
+
+pub(crate) use first::check_session_id;
+pub use first::*;
 
 /// A ClientHello a server may continue with: its legacy_session_id is empty
 /// (RFC 9001 §8.4), it offers TLS 1.3 (RFC 9846 §4.3.1), and it has
@@ -39,7 +47,7 @@ impl<S> CheckedClientHello<S> {
     /// # Errors
     ///
     /// [`ClientHelloError`], which converts into the
-    /// [`HandshakeError`](crate::engine::HandshakeError) of a server.
+    /// [`HandshakeError`](crate::handshake::HandshakeError) of a server.
     pub fn check(accepted: AcceptedHello<S>) -> Result<Self, ClientHelloError> {
         let hello = accepted.client_hello();
         LegacySessionIdError::check(*hello.legacy_session_id())?;

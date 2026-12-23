@@ -12,7 +12,7 @@ use crate::{
         },
         offering::InvalidOfferError,
     },
-    engine::HandshakeError,
+    handshake::HandshakeError,
     message::{
         codec::ReadHandshakeMessageError, new_session_ticket::codec::ReadNewSessionTicketError,
     },

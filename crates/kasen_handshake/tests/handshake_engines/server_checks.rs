@@ -11,7 +11,7 @@ use kasen_handshake::{
     schedule::ResumptionPsk,
     server::{
         choice::{Choice, ClientOffer, NoCommonParametersError, ParameterChoice},
-        engine::Negotiated,
+        handshake::Negotiated,
         hello::{CheckedClientHello, ClientHelloError},
         resumption::{DeclineReason, ResumptionDecision, VerifiedResumption},
         selection::{Selection, SelectionOutcome},

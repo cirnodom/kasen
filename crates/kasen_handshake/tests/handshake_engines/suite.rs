@@ -26,35 +26,39 @@ use kasen_handshake::{
             certificate::{
                 CheckCertificateRequestError, ServerSignatureError, VerifyServerCertificateError,
             },
-            encrypted_extensions::CheckEncryptedExtensionsError,
+            client_hello::EarlyDataOffered,
+            encrypted_extensions::{CheckEncryptedExtensionsError, EarlyDataOutcome},
             server_hello::{
                 CheckReplyError, CheckRetriedServerHelloError, HelloFieldError, RetryRequestError,
-                ServerHelloError,
+                ServerHelloError, ServerHelloRead,
             },
         },
-        engine::{
-            ClientAlertError, ClientHandshakeSettings, EarlyDataOffered, EarlyDataOutcome,
-            EncryptedExtensionsRead, ServerFinishedRead, ServerHelloRead, ServerIdentity,
+        handshake::{
+            ClientAlertError, ClientHandshakeSettings, EncryptedExtensionsRead, ServerFinishedRead,
+            ServerIdentity,
         },
         identity::NoClientCertificate,
         offering::{Offering, PreferenceOffering},
         ticket::TakeOnceTicketMap,
     },
     clock::ManualClock,
-    engine::{CryptoLevel, HandshakeError, ProtocolViolationError, ResumptionScope},
+    crypto_stream::CryptoLevel,
     extension::{
         ExtensionType,
         alpn::{ProtocolName, ProtocolNameList},
     },
+    handshake::{HandshakeError, ProtocolViolationError},
     message::{HandshakeType, new_session_ticket::TicketLifetime},
+    resumption::ResumptionScope,
     schedule::{CertificateVerifyError, ExporterLabel, FinishedError},
     server::{
         choice::{GroupPreference, PreferenceTable},
-        engine::{
-            ReadFirstClientHello, ServerAlertError, ServerHandshakeCompleted,
-            ServerHandshakeSettings, ServerHelloWritten,
+        handshake::{
+            ServerAlertError, ServerHandshakeCompleted, ServerHandshakeSettings, ServerHelloWritten,
         },
-        hello::{ClientHelloRequirementError, MissingSignatureAlgorithmsError},
+        hello::{
+            ClientHelloRequirementError, MissingSignatureAlgorithmsError, ReadFirstClientHello,
+        },
         identity::CertifiedKey,
         layers::{AcceptedHello, HelloLayers, PassThroughLayers, PreopenedLayers},
         peer::NoCertificateRequest,

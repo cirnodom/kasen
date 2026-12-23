@@ -5,9 +5,9 @@ use super::{
 use crate::{
     cipher_suite::CipherSuite,
     clock::{Clock as _, ManualClock},
-    engine::ResumptionScope,
     extension::pre_shared_key::{OfferedPsks, PskBinderEntry, PskIdentity, PskIndex},
     message::new_session_ticket::{TicketLifetime, TicketNonce},
+    resumption::ResumptionScope,
     schedule::ResumptionPsk,
     test_support::ready_now as now,
 };
