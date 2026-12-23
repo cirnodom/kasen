@@ -1,6 +1,6 @@
 //! Reading and writing ClientHello messages.
 
-use super::{BLOCK, ClientHello, ClientHelloExtension, ClientHelloStructuredExtension};
+use super::{ClientHello, ClientHelloExtension, ClientHelloStructuredExtension};
 use crate::{
     alert::AlertDescription,
     cipher_suite::CipherSuite,
@@ -17,8 +17,8 @@ use crate::{
     message::{HandshakeType, ReadHeaderError, read_body, read_session_id},
     source::{read_array, read_u16, take_rest},
     vector::{
-        ExcessBytesError, LengthOutOfRangeError, ReadBoundedVectorError, read_bounded_vector,
-        write_header, write_length, write_vector,
+        ExcessBytesError, ReadBoundedVectorError, read_bounded_vector, write_header, write_length,
+        write_vector,
     },
     version::ProtocolVersion,
     width::Width,
@@ -67,7 +67,6 @@ fn read_client_hello_body<S: Buf + SplitTo>(
         return SupportedVersionsAbsentSnafu.fail();
     }
     let block = read_extension_block(src).context(ExtensionsSnafu)?;
-    let block_len = block.remaining();
     let mut block = BlockReader::new(block);
     let mut extensions = Vec::new();
     while let Some((extension_type, mut data)) = block.next().context(ExtensionsSnafu)? {
@@ -100,7 +99,8 @@ fn read_client_hello_body<S: Buf + SplitTo>(
     {
         return SupportedVersionsAbsentSnafu.fail();
     }
-    LengthOutOfRangeError::check(block_len, BLOCK).context(ExtensionsLengthSnafu)?;
+    // A block with supported_versions has the 7 bytes a ClientHello's needs at
+    // least (RFC 9846 §4.2.2), so its length is not checked.
     if compression.remaining() != 1 || compression.get_u8() != 0 {
         return CompressionMethodsNotNullSnafu.fail();
     }
@@ -238,12 +238,6 @@ pub enum ReadClientHelloError {
         /// The failure.
         source: ReadExtensionBlockError,
     },
-    /// The extension block is shorter than 7 bytes.
-    #[snafu(display("ClientHello extension block length out of range"))]
-    ExtensionsLength {
-        /// The broken range.
-        source: LengthOutOfRangeError,
-    },
     /// `pre_shared_key` is not the last extension (RFC 9846 §4.3.11).
     #[snafu(display("pre_shared_key is not the last ClientHello extension"))]
     PreSharedKeyNotLast,
@@ -358,7 +352,6 @@ impl ReadClientHelloError {
             | Self::SessionId { .. }
             | Self::CipherSuites { .. }
             | Self::CompressionMethods { .. }
-            | Self::ExtensionsLength { .. }
             | Self::ExtensionExcess { .. }
             | Self::SupportedGroups { .. }
             | Self::SignatureAlgorithms { .. }
