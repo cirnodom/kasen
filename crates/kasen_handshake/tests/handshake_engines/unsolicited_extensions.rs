@@ -27,7 +27,7 @@ use kasen_handshake::{
     schedule::MainSecret,
     server::{
         hello::CheckedClientHello,
-        selection::{Selection, SelectionOutcome, ServerKeyAgreement},
+        selection::{RetryRequest, Selection, SelectionOutcome, ServerEarlySecret},
         targets::SelectedTarget,
     },
     verify::CertificateVerifier,
@@ -231,15 +231,19 @@ fn hello_retry_request_with_unsolicited_unknown_extension_fails_with_unsupported
     assert_eq!(alert_of(end), AlertDescription::UNSUPPORTED_EXTENSION);
 }
 
-/// The server's side of the key exchange with the share of `group_id` in
-/// `client_hello`, through the checks a server's handshake makes.
-fn agree(client_hello: &[u8], group_id: NamedGroup) -> ServerKeyAgreement {
-    let message = client_hello
+/// The ClientHello `message` holds, through the check a server's handshake
+/// makes first.
+fn checked(message: &[u8]) -> CheckedClientHello {
+    let message = message
         .to_vec()
         .as_slice()
         .sync_read_handshake_message_unpin(MessageLimits::default(), None)
         .unwrap();
-    let hello = CheckedClientHello::check(AcceptedHello::decode(message, ()).unwrap()).unwrap();
+    CheckedClientHello::check(AcceptedHello::decode(message, ()).unwrap()).unwrap()
+}
+
+/// What a server that takes `group_id` selects for `client_hello`.
+fn select(client_hello: &[u8], group_id: NamedGroup) -> SelectionOutcome<AwsLcBackend, ()> {
     let choice = PreferenceTable::new(
         vec![CipherSuite::TLS_AES_128_GCM_SHA256],
         vec![group_id],
@@ -249,25 +253,19 @@ fn agree(client_hello: &[u8], group_id: NamedGroup) -> ServerKeyAgreement {
         target: (),
         application_protocol: Some(h3()),
     };
-    let Ok(SelectionOutcome::Selected(selection)) =
-        Selection::check(&AwsLcBackend, hello, selected, &choice)
-    else {
-        panic!("a share of the group")
-    };
-    selection.without_psk().agree_key(&AwsLcBackend).unwrap()
+    Selection::check(&AwsLcBackend, checked(client_hello), selected, &choice).unwrap()
 }
 
 /// Writes `ServerHello`, `EncryptedExtensions`, `Certificate` (`entries`),
-/// `CertificateVerify`, and `Finished` for `client_hello` in `group`,
+/// `CertificateVerify`, and `Finished` for the handshake of `early`,
 /// returning the `MainSecret` needed to verify the client's `Finished`.
 fn send_server_flight(
     wire: &mut Wire,
-    group_id: NamedGroup,
-    transcript: Transcript<Server, AwsLcBackend>,
-    client_hello: &[u8],
+    early: ServerEarlySecret<AwsLcBackend, ()>,
     cert_entries: Vec<CertificateEntry<Bytes>>,
 ) -> MainSecret<Server, AwsLcBackend> {
-    let agreement = agree(client_hello, group_id);
+    let agreement = early.agree_key(&AwsLcBackend).unwrap();
+    let group_id = early.selection().group().algorithm();
     let sh = ServerHello::new(
         ProtocolVersion::TLS_1_2,
         HelloRandom([0x33; 32]),
@@ -289,10 +287,7 @@ fn send_server_flight(
     write_server_hello(&mut sh_bytes, &sh);
     wire.server.output.levels[index(CryptoLevel::Initial)].extend_from_slice(&sh_bytes);
 
-    let (hs, _) = transcript
-        .add(client_hello)
-        .early_secret()
-        .server_hello(agreement, &sh_bytes);
+    let hs = early.server_hello(agreement, &sh_bytes).handshake;
 
     let ee = EncryptedExtensions::new(vec![
         EncryptedExtensionsExtension::ApplicationLayerProtocolNegotiation(h3()),
@@ -332,15 +327,15 @@ fn send_server_flight(
 /// and completes the handshake.
 enum CookieRetryServer {
     Start,
-    SecondHello(Transcript<Server, AwsLcBackend>),
+    /// The HelloRetryRequest is written: the selection that waits for the
+    /// second ClientHello, and the bytes of the request.
+    SecondHello(Box<RetryRequest<AwsLcBackend, ()>>, Vec<u8>),
     ClientFinished(Box<MainSecret<Server, AwsLcBackend>>),
     Done,
 }
 
 impl CookieRetryServer {
     fn poll(&mut self, wire: &mut Wire) -> Poll<ControlFlow<(), ()>> {
-        let backend = AwsLcBackend;
-        let hash = backend.hash_algorithm(HashAlgorithm::Sha256).unwrap();
         let cookie_bytes = b"retry-cookie";
         match core::mem::replace(self, Self::Done) {
             Self::Start => {
@@ -364,18 +359,18 @@ impl CookieRetryServer {
                 .unwrap();
                 let mut hrr_bytes = Vec::new();
                 write_hello_retry_request(&mut hrr_bytes, &hrr);
-                let transcript = Transcript::<Server, _>::new(&backend, hash)
-                    .add(&ch1)
-                    .retry(&hrr_bytes);
+                let SelectionOutcome::Retry(request) = select(&ch1, NamedGroup::SECP256R1) else {
+                    panic!("a share of secp256r1 in the first ClientHello")
+                };
                 wire.server.output.levels[index(CryptoLevel::Initial)]
                     .extend_from_slice(&hrr_bytes);
-                *self = Self::SecondHello(transcript);
+                *self = Self::SecondHello(Box::new(request), hrr_bytes);
                 Poll::Ready(ControlFlow::Continue(()))
             }
-            Self::SecondHello(transcript) => {
+            Self::SecondHello(request, hrr_bytes) => {
                 let Some([ch2]) = take_messages(&mut wire.server.input, CryptoLevel::Initial)
                 else {
-                    *self = Self::SecondHello(transcript);
+                    *self = Self::SecondHello(request, hrr_bytes);
                     return Poll::Pending;
                 };
                 let parsed = read_client_hello(&mut ch2.as_slice()).unwrap();
@@ -384,11 +379,10 @@ impl CookieRetryServer {
                     _ => None,
                 });
                 assert_eq!(echoed_cookie, Some(&cookie_bytes[..]));
+                let selection = request.check_retried(&hrr_bytes, checked(&ch2)).unwrap();
                 let main = send_server_flight(
                     wire,
-                    NamedGroup::SECP256R1,
-                    transcript,
-                    &ch2,
+                    selection.without_psk(),
                     vec![CertificateEntry::new(Bytes::from(pki::leaf()), Vec::new()).unwrap()],
                 );
                 *self = Self::ClientFinished(Box::new(main));
@@ -633,8 +627,6 @@ enum SctCertificateServer {
 
 impl SctCertificateServer {
     fn poll(&mut self, wire: &mut Wire) -> Poll<ControlFlow<(), ()>> {
-        let backend = AwsLcBackend;
-        let hash = backend.hash_algorithm(HashAlgorithm::Sha256).unwrap();
         match core::mem::replace(self, Self::Done) {
             Self::Start => {
                 let Some([ch1]) = take_messages(&mut wire.server.input, CryptoLevel::Initial)
@@ -652,11 +644,12 @@ impl SctCertificateServer {
                 let sct_list =
                     SignedCertificateTimestampList::new(vec![Bytes::from_static(&[0xaa, 0xbb])])
                         .unwrap();
+                let SelectionOutcome::Selected(selection) = select(&ch1, NamedGroup::X25519) else {
+                    panic!("no share of x25519 in the ClientHello")
+                };
                 let main = send_server_flight(
                     wire,
-                    NamedGroup::X25519,
-                    Transcript::<Server, _>::new(&backend, hash),
-                    &ch1,
+                    selection.without_psk(),
                     vec![
                         CertificateEntry::new(
                             Bytes::from(pki::leaf()),

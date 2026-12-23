@@ -8,8 +8,10 @@
 //!
 //! These states are the key schedule, not the client's checks: they accept
 //! any ServerHello and EncryptedExtensions bytes, and any public key for
-//! CertificateVerify. A handshake function takes the checked path of
-//! [`client::checks`](crate::client::checks), whose states hold these.
+//! CertificateVerify. So those before [`Authenticated`] are the crate's own,
+//! and outside it a client's handshake goes through
+//! [`client::checks`](crate::client::checks), whose states hold these and
+//! hand out [`Authenticated`] once the server has authenticated.
 
 // `add` of each step adds a message to the transcript and returns the same
 // step by value; it is not addition.
@@ -28,7 +30,7 @@ use nitori_crypto::{BadSignatureError, SignatureScheme};
 use snafu::Snafu;
 
 /// The branch of a client's handshake after EncryptedExtensions.
-pub enum Authentication<C: TlsCrypto> {
+pub(crate) enum Authentication<C: TlsCrypto> {
     /// The server authenticates with a certificate.
     Certificate(AwaitingCertificateAuthentication<C>),
     /// The server accepted the PSK; it sends no Certificate or
@@ -38,7 +40,7 @@ pub enum Authentication<C: TlsCrypto> {
 }
 
 /// A client waiting for the server's certificate and its CertificateVerify.
-pub struct AwaitingCertificateAuthentication<C: TlsCrypto> {
+pub(crate) struct AwaitingCertificateAuthentication<C: TlsCrypto> {
     handshake: HandshakeSecret<Client, C>,
 }
 
@@ -50,7 +52,7 @@ pub struct Authenticated<C: TlsCrypto> {
 impl<C: TlsCrypto + Clone> HandshakeSecret<Client, C> {
     /// Splits by how the server authenticates, once EncryptedExtensions is
     /// in the transcript.
-    pub fn authentication(self) -> Authentication<C> {
+    pub(crate) fn authentication(self) -> Authentication<C> {
         match self.mode {
             Mode::Certificate => {
                 Authentication::Certificate(AwaitingCertificateAuthentication { handshake: self })
@@ -63,7 +65,7 @@ impl<C: TlsCrypto + Clone> HandshakeSecret<Client, C> {
 impl<C: TlsCrypto + Clone> AwaitingCertificateAuthentication<C> {
     /// Adds the bytes of a message: CertificateRequest and Certificate, as
     /// they were received.
-    pub fn add(mut self, message: &[u8]) -> Self {
+    pub(crate) fn add(mut self, message: &[u8]) -> Self {
         self.handshake.chain.add(message);
         self
     }
@@ -75,7 +77,7 @@ impl<C: TlsCrypto + Clone> AwaitingCertificateAuthentication<C> {
     /// # Errors
     ///
     /// [`CertificateVerifyError`].
-    pub fn verify_certificate_verify(
+    pub(crate) fn verify_certificate_verify(
         self,
         certificate_verify: &HandshakeMessage,
         public_key: &[u8],

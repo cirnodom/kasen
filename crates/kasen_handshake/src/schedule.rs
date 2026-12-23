@@ -7,6 +7,14 @@
 //! there is no Handshake traffic secret, and without the server's Finished
 //! there is no 1-RTT traffic secret.
 //!
+//! The chain begins inside the crate: the transcript, the Early Secrets and a
+//! client's steps up to the server's authentication take any bytes, so with
+//! them a handshake could be finished without its checks. Outside the crate a
+//! server has a [`HandshakeSecret`] from
+//! [`ServerEarlySecret::server_hello`](crate::server::selection::ServerEarlySecret::server_hello),
+//! and a client has an [`Authenticated`] from
+//! [`client::checks`](crate::client::checks).
+//!
 //! ```text
 //! Transcript ── early_secret ──────────▶ EarlySecret ────┐
 //!            └─ early_secret_with_psk ─▶ PskEarlySecret ─┴─ server_hello ─▶ HandshakeSecret
@@ -66,10 +74,10 @@ mod early;
 #[cfg(test)]
 mod tests;
 
-pub use client::{
-    Authenticated, Authentication, AwaitingCertificateAuthentication, CertificateVerifyError,
-};
-pub use early::{BinderMismatchError, EarlySecret, PskEarlySecret, Transcript, UnofferedPskError};
+pub use client::{Authenticated, CertificateVerifyError};
+pub(crate) use client::{Authentication, AwaitingCertificateAuthentication};
+pub use early::{BinderMismatchError, UnofferedPskError};
+pub(crate) use early::{EarlySecret, PskEarlySecret, Transcript};
 
 /// The longest label an HkdfLabel holds after its "tls13 " prefix.
 const LABEL_MAX: usize = Width::U8.max() - 6;

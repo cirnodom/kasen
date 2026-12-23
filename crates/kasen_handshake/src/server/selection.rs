@@ -263,7 +263,7 @@ impl<C: TlsCrypto + Clone, T, S> ServerEarlySecret<C, T, S> {
     ) -> ServerHelloSecrets<C, T, S> {
         let shared = agreement.into_shared();
         let (handshake, traffic) = match self.early {
-            Early::Plain(early) => early.server_hello_with_shared(shared, server_hello),
+            Early::Plain(early) => early.server_hello(shared, server_hello),
             Early::Psk { early, .. } => early.server_hello(shared, server_hello),
         };
         let Selection {

@@ -1,8 +1,6 @@
 //! Helpers shared by the integration tests.
 
 #[allow(dead_code)]
-pub mod backend;
-#[allow(dead_code)]
 pub mod pki;
 #[allow(dead_code)]
 pub mod random;

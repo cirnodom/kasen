@@ -1,6 +1,11 @@
-use super::*;
+use super::{
+    key_schedule::{HandshakeSecrets, Transcript},
+    *,
+};
+use kasen_handshake::message::certificate_verify::codec::read_certificate_verify;
+use nitori_crypto::SignatureVerify as _;
 
-/// A client written out with the transcript chain, for a ClientHello the
+/// A client written out with a key schedule of its own, for a ClientHello the
 /// client engine does not send: one that may leave out
 /// psk_key_exchange_modes. It offers one suite, one group and Ed25519,
 /// verifies the server as the engine does and writes its Finished; what
@@ -15,12 +20,9 @@ enum ScriptedStep {
     /// Nothing: its ClientHello is still to write.
     Start,
     /// The ServerHello, with the transcript and the started exchange.
-    ServerHello(
-        Transcript<Client, AwsLcBackend>,
-        <AwsLcBackend as KeyExchange>::Started,
-    ),
+    ServerHello(Transcript, <AwsLcBackend as KeyExchange>::Started),
     /// EncryptedExtensions to the server's Finished.
-    ServerFlight(HandshakeSecret<Client, AwsLcBackend>),
+    ServerFlight(Transcript, HandshakeSecrets),
     /// Nothing: it wrote its Finished.
     Done,
 }
@@ -43,8 +45,7 @@ impl ScriptedClient {
                 let mut encoded = Vec::new();
                 write_client_hello(&mut encoded, &hello);
                 wire.client.output.levels[index(CryptoLevel::Initial)].extend_from_slice(&encoded);
-                let hash = backend.hash_algorithm(HashAlgorithm::Sha256).unwrap();
-                let transcript = Transcript::new(&backend, hash).add(&encoded);
+                let transcript = Transcript::new().add(&encoded);
                 self.step = ScriptedStep::ServerHello(transcript, exchange);
                 Poll::Ready(ControlFlow::Continue(()))
             }
@@ -63,14 +64,12 @@ impl ScriptedClient {
                 let shared = exchange
                     .complete(reply.key_share().unwrap().key_exchange())
                     .unwrap();
-                let (handshake, _) = transcript
-                    .early_secret()
-                    .server_hello(shared, &server_hello, None)
-                    .unwrap();
-                self.step = ScriptedStep::ServerFlight(handshake);
+                let transcript = transcript.add(&server_hello);
+                let secrets = transcript.handshake_secrets(shared.as_bytes());
+                self.step = ScriptedStep::ServerFlight(transcript, secrets);
                 Poll::Ready(ControlFlow::Continue(()))
             }
-            ScriptedStep::ServerFlight(handshake) => {
+            ScriptedStep::ServerFlight(transcript, secrets) => {
                 let Some(
                     [
                         encrypted_extensions,
@@ -80,23 +79,16 @@ impl ScriptedClient {
                     ],
                 ) = take_messages(&mut wire.client.input, CryptoLevel::Handshake)
                 else {
-                    self.step = ScriptedStep::ServerFlight(handshake);
+                    self.step = ScriptedStep::ServerFlight(transcript, secrets);
                     return Poll::Pending;
                 };
-                let Authentication::Certificate(awaiting) =
-                    handshake.add(&encrypted_extensions).authentication()
-                else {
-                    panic!("resumed without offering a ticket");
-                };
-                let (main, _) = awaiting
-                    .add(&certificate)
-                    .verify_certificate_verify(&whole(&certificate_verify), leaf_key().key())
-                    .unwrap()
-                    .server_finished(&whole(&finished))
-                    .unwrap();
-                let (_, finished) = main.client_finished();
+                let transcript = transcript.add(&encrypted_extensions).add(&certificate);
+                verify_server_signature(&certificate_verify, &transcript.hash());
+                let transcript = transcript.add(&certificate_verify);
+                assert_eq!(finished, secrets.server_finished(&transcript));
+                let finished = secrets.client_finished(&transcript.add(&finished));
                 wire.client.output.levels[index(CryptoLevel::Handshake)]
-                    .extend_from_slice(finished.encoded());
+                    .extend_from_slice(&finished);
                 Poll::Ready(ControlFlow::Break(()))
             }
             ScriptedStep::Done => Poll::Pending,
@@ -146,6 +138,19 @@ impl ScriptedClient {
         )
         .unwrap()
     }
+}
+
+/// Checks the server's CertificateVerify over the transcript of hash
+/// `transcript_hash` with the key of its leaf certificate (RFC 9846 §4.5.2).
+fn verify_server_signature(certificate_verify: &[u8], transcript_hash: &[u8]) {
+    let message = read_certificate_verify(&mut { certificate_verify }).unwrap();
+    let mut content = vec![0x20; 64];
+    content.extend_from_slice(b"TLS 1.3, server CertificateVerify\0");
+    content.extend_from_slice(transcript_hash);
+    let scheme = AwsLcBackend.signature_scheme(message.algorithm()).unwrap();
+    AwsLcBackend
+        .verify(scheme, leaf_key().key(), &content, message.signature())
+        .unwrap();
 }
 
 #[test]

@@ -1,15 +1,15 @@
-//! The server's chain against the values of RFC 8448 §3, §4 and §5. These
-//! traces are inside the crate: outside it, a server's Handshake Secret
-//! comes only from a checked ClientHello, and the ClientHellos of RFC 8448
-//! are not ones of QUIC.
+//! The transcript and key schedule against the values of RFC 8448 §3, §4 and
+//! §5, for both roles: the traffic secrets of every level, the Finished
+//! messages, the exporter and resumption master secrets through what they
+//! derive, ticket PSKs, the PSK binder and the message_hash that replaces the
+//! first ClientHello after a HelloRetryRequest. The client's chain is in
+//! `client`. These traces are inside the crate: outside it, the chain starts
+//! only from checked messages, and the ClientHellos of RFC 8448 are not ones
+//! of QUIC.
 
-#[allow(
-    clippy::std_instead_of_alloc,
-    reason = "shared with the integration tests"
-)]
-#[path = "../../tests/common/backend.rs"]
-#[allow(dead_code)]
+#[allow(clippy::std_instead_of_alloc)]
 mod backend;
+mod client;
 #[path = "../../tests/common/rfc8448.rs"]
 #[allow(dead_code)]
 mod rfc8448;
@@ -23,7 +23,7 @@ use crate::{
     role::Server,
     schedule::{Exporter, ExporterLabel, FinishedError, ResumptionPsk, TrafficSecret, Transcript},
 };
-use alloc::{vec, vec::Vec};
+use alloc::{format, vec, vec::Vec};
 use backend::TraceBackend;
 use nitori_crypto::{
     ExpandLength, Hash as _, HashAlgorithm, Hkdf as _, KeyExchange as _, NamedGroup,
@@ -123,6 +123,27 @@ fn nonce() -> TicketNonce<&'static [u8]> {
 }
 
 #[test]
+fn a_traffic_secret_is_as_long_as_its_hash() {
+    let error = TrafficSecret::new(HashAlgorithm::Sha384, &[0; 32]).unwrap_err();
+    assert_eq!((error.expected, error.actual), (48, 32));
+    let mut secret = TrafficSecret::zeroed(HashAlgorithm::Sha384);
+    secret.as_mut_bytes().fill(0x5a);
+    assert_eq!(secret.hash(), HashAlgorithm::Sha384);
+    assert_eq!(secret.as_bytes(), [0x5a; 48]);
+    assert_eq!(format!("{secret:?}"), "TrafficSecret { hash: Sha384, .. }");
+}
+
+#[test]
+fn labels_and_nonces_are_bounded() {
+    assert_eq!(ExporterLabel::new(&[][..]).unwrap_err().length(), 0);
+    assert!(ExporterLabel::new(&[0; 1][..]).is_ok());
+    assert!(ExporterLabel::new(&[0; 249][..]).is_ok());
+    assert_eq!(ExporterLabel::new(&[0; 250][..]).unwrap_err().length(), 250);
+    assert!(TicketNonce::new(&[0; 255][..]).is_ok());
+    assert_eq!(TicketNonce::new(&[0; 256][..]).unwrap_err().length(), 256);
+}
+
+#[test]
 fn s3_server() {
     let backend = TraceBackend::new(key(s3::SERVER_PRIVATE), None);
     let group = backend.named_group(NamedGroup::X25519).unwrap();
@@ -135,7 +156,7 @@ fn s3_server() {
     let (handshake, keys) = Transcript::<Server, _>::new(&backend, backend.sha256())
         .add(&hex(s3::CLIENT_HELLO))
         .early_secret()
-        .server_hello_with_shared(shared, &hex(s3::SERVER_HELLO));
+        .server_hello(shared, &hex(s3::SERVER_HELLO));
     assert_secret(&keys.send, s3::SERVER_HANDSHAKE_TRAFFIC);
     assert_secret(&keys.receive, s3::CLIENT_HANDSHAKE_TRAFFIC);
     assert!(!handshake.resumed());
@@ -173,7 +194,7 @@ fn s3_server_master() -> crate::schedule::MainSecret<Server, TraceBackend> {
     Transcript::<Server, _>::new(&backend, backend.sha256())
         .add(&hex(s3::CLIENT_HELLO))
         .early_secret()
-        .server_hello_with_shared(secret(s3::SHARED_SECRET), &hex(s3::SERVER_HELLO))
+        .server_hello(secret(s3::SHARED_SECRET), &hex(s3::SERVER_HELLO))
         .0
         .add(&hex(s3::ENCRYPTED_EXTENSIONS))
         .add(&hex(s3::CERTIFICATE))
@@ -254,6 +275,19 @@ fn s4_server() {
     assert_eq!(psk.secret().as_bytes(), ticket_psk(s4::RESUMPTION_MASTER));
 }
 
+#[test]
+fn s4_server_checks_the_binder() {
+    let backend = TraceBackend::new(key(s4::SERVER_PRIVATE), None);
+    let early = Transcript::<Server, _>::new(&backend, backend.sha256())
+        .add(&hex(s4::CLIENT_HELLO_PREFIX))
+        .early_secret_with_psk(s4_psk());
+    early.verify_binder(&hex(s4::BINDER)).unwrap();
+    let mut tampered = hex(s4::BINDER);
+    tampered[0] ^= 1;
+    let error = early.verify_binder(&tampered).unwrap_err();
+    assert_eq!(error.alert(), AlertDescription::DECRYPT_ERROR);
+}
+
 /// The message_hash message that stands for the first ClientHello of §5.
 fn s5_message_hash() -> Vec<u8> {
     let mut message = vec![254, 0, 0, 32];
@@ -270,7 +304,7 @@ fn s5_server() {
         .add(&hex(s5::CLIENT_HELLO_2))
         .early_secret()
         // The second exchange is over P-256; the trace gives its secret.
-        .server_hello_with_shared(secret(s5::SHARED_SECRET), &hex(s5::SERVER_HELLO));
+        .server_hello(secret(s5::SHARED_SECRET), &hex(s5::SERVER_HELLO));
     assert_secret(&keys.send, s5::SERVER_HANDSHAKE_TRAFFIC);
     assert_secret(&keys.receive, s5::CLIENT_HANDSHAKE_TRAFFIC);
     let handshake = handshake

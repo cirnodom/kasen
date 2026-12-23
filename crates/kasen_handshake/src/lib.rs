@@ -37,7 +37,7 @@ pub mod version;
 mod width;
 
 /// Programs that must not compile: the orders the chain of
-/// [`schedule`] excludes.
+/// [`schedule`] excludes, and the steps of it that stay in the crate.
 ///
 /// A server writes its Finished before it reads the client's, so its
 /// Handshake Secret has no `client_finished`:
@@ -55,19 +55,19 @@ mod width;
 /// }
 /// ```
 ///
-/// Without the Handshake Secret there are no 1-RTT secrets, so an Early
-/// Secret has no `server_finished`:
+/// Without the Handshake Secret there are no 1-RTT secrets, so a server's
+/// Early Secret has no `server_finished`:
 ///
 /// ```compile_fail,E0599
-/// use kasen_handshake::{crypto::TlsCrypto, role::Server, schedule::EarlySecret};
+/// use kasen_handshake::{crypto::TlsCrypto, server::selection::ServerEarlySecret};
 ///
-/// fn skip_the_server_hello<C: TlsCrypto + Clone>(early: EarlySecret<Server, C>) {
+/// fn skip_the_server_hello<C: TlsCrypto + Clone>(early: ServerEarlySecret<C, ()>) {
 ///     let _ = early.server_finished();
 /// }
 /// ```
 ///
-/// A server that accepted the PSK sends no CertificateVerify, so the
-/// resumption branch of a client has no `verify_certificate_verify`:
+/// A server that accepted the PSK sends no CertificateVerify, so a client
+/// whose server has authenticated has no `verify_certificate_verify`:
 ///
 /// ```compile_fail,E0599
 /// use kasen_handshake::{crypto::TlsCrypto, message::HandshakeMessage, schedule::Authenticated};
@@ -81,8 +81,7 @@ mod width;
 /// ```
 ///
 /// A client reads the server's Finished only once the server has
-/// authenticated, so neither its Handshake Secret nor its certificate
-/// branch has `server_finished`:
+/// authenticated, so its Handshake Secret has no `server_finished`:
 ///
 /// ```compile_fail,E0599
 /// use kasen_handshake::{
@@ -94,17 +93,6 @@ mod width;
 ///     finished: &HandshakeMessage,
 /// ) {
 ///     let _ = handshake.server_finished(finished);
-/// }
-/// ```
-///
-/// ```compile_fail,E0599
-/// use kasen_handshake::{crypto::TlsCrypto, message::HandshakeMessage, schedule::AwaitingCertificateAuthentication};
-///
-/// fn skip_certificate_verify<C: TlsCrypto + Clone>(
-///     certificate: AwaitingCertificateAuthentication<C>,
-///     finished: &HandshakeMessage,
-/// ) {
-///     let _ = certificate.server_finished(finished);
 /// }
 /// ```
 ///
@@ -122,10 +110,11 @@ mod width;
 ///
 /// ```compile_fail,E0382
 /// use kasen_handshake::{
-///     crypto::TlsCrypto, role::Server, schedule::EarlySecret, server::selection::ServerKeyAgreement,
+///     crypto::TlsCrypto,
+///     server::selection::{ServerEarlySecret, ServerKeyAgreement},
 /// };
 ///
-/// fn twice<C: TlsCrypto + Clone>(early: EarlySecret<Server, C>, a: ServerKeyAgreement, b: ServerKeyAgreement) {
+/// fn twice<C: TlsCrypto + Clone>(early: ServerEarlySecret<C, ()>, a: ServerKeyAgreement, b: ServerKeyAgreement) {
 ///     let _ = early.server_hello(a, &[]);
 ///     let _ = early.server_hello(b, &[]);
 /// }
@@ -137,36 +126,50 @@ mod width;
 /// use kasen_handshake::{
 ///     crypto::TlsCrypto,
 ///     message::HandshakeMessage,
-///     role::{Client, Server},
-///     schedule::{Authentication, EarlySecret, HandshakeSecret},
-///     server::selection::ServerKeyAgreement,
+///     schedule::Authenticated,
+///     server::selection::{ServerEarlySecret, ServerKeyAgreement},
 /// };
 ///
-/// fn server<C: TlsCrypto + Clone>(early: EarlySecret<Server, C>, agreement: ServerKeyAgreement, finished: &HandshakeMessage) {
-///     let (handshake, _) = early.server_hello(agreement, &[]);
-///     let (master, _, _) = handshake.server_finished();
+/// fn server<C: TlsCrypto + Clone>(early: ServerEarlySecret<C, ()>, agreement: ServerKeyAgreement, finished: &HandshakeMessage) {
+///     let (master, _, _) = early.server_hello(agreement, &[]).handshake.server_finished();
 ///     let _ = master.client_finished(finished);
 /// }
 ///
-/// fn client<C: TlsCrypto + Clone>(
-///     handshake: HandshakeSecret<Client, C>,
-///     certificate_verify: &HandshakeMessage,
-///     finished: &HandshakeMessage,
-/// ) {
-///     let authenticated = match handshake.authentication() {
-///         Authentication::Certificate(certificate) => {
-///             let Ok(authenticated) = certificate.verify_certificate_verify(certificate_verify, &[])
-///             else {
-///                 return;
-///             };
-///             authenticated
-///         }
-///         Authentication::Resumed(authenticated) => authenticated,
-///     };
+/// fn client<C: TlsCrypto + Clone>(authenticated: Authenticated<C>, finished: &HandshakeMessage) {
 ///     if let Ok((master, _)) = authenticated.server_finished(finished) {
 ///         let _ = master.client_finished();
 ///     }
 /// }
+/// ```
+///
+/// The transcript and the Early Secrets, which take any bytes, are the
+/// crate's own:
+///
+/// ```compile_fail,E0603
+/// use kasen_handshake::schedule::Transcript;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use kasen_handshake::schedule::EarlySecret;
+/// ```
+///
+/// and so are a client's steps from its Handshake Secret to the server's
+/// authentication, which take any certificate key:
+///
+/// ```compile_fail,E0624
+/// use kasen_handshake::{crypto::TlsCrypto, role::Client, schedule::HandshakeSecret};
+///
+/// fn unchecked<C: TlsCrypto + Clone>(handshake: HandshakeSecret<Client, C>) {
+///     let _ = handshake.authentication();
+/// }
+/// ```
+///
+/// ```compile_fail,E0603
+/// use kasen_handshake::schedule::Authentication;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use kasen_handshake::schedule::AwaitingCertificateAuthentication;
 /// ```
 #[cfg(doctest)]
 pub struct CompileFail;

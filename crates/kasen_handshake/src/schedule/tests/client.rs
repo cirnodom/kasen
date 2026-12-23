@@ -1,113 +1,13 @@
-//! The transcript and key schedule against the values of RFC 8448 §3, §4
-//! and §5, for both roles: the traffic secrets of every level, the Finished
-//! messages, the exporter and resumption master secrets through what they
-//! derive, ticket PSKs, the PSK binder and the message_hash that replaces
-//! the first ClientHello after a HelloRetryRequest. The server's chain up to
-//! its Handshake Secret is tested inside the crate (`src/schedule/tests.rs`):
-//! outside it, that secret comes only from a checked ClientHello.
-#![feature(impl_trait_in_assoc_type, yield_expr)]
+//! The client's chain against the values of RFC 8448 §3, §4 and §5.
 
-mod common;
-
-use common::{
-    backend::{Expected, TraceBackend},
-    hex,
-    rfc8448::*,
-};
-use kasen_handshake::schedule::TrafficSecret;
-use kasen_handshake::{
-    alert::AlertDescription,
+use super::*;
+use crate::{
     extension::pre_shared_key::PskIndex,
-    message::{
-        HandshakeMessage, MessageLimits, codec::ReadHandshakeMessageHostExt as _,
-        new_session_ticket::TicketNonce,
-    },
-    role::{Client, Server},
-    schedule::{
-        Authentication, CertificateVerifyError, Exporter, ExporterLabel, ResumptionPsk, Transcript,
-    },
+    role::Client,
+    schedule::{Authentication, AwaitingCertificateAuthentication, CertificateVerifyError},
 };
-use nitori_crypto::{
-    ExpandLength, Hash as _, HashAlgorithm, Hkdf as _, KeyExchange, NamedGroup, RunningHash as _,
-    Secret, StartedExchange as _,
-};
-use nitori_crypto_aws_lc::AwsLcBackend;
-
-/// The whole handshake message in `text`.
-fn message(text: &str) -> HandshakeMessage {
-    hex(text)
-        .as_slice()
-        .sync_read_handshake_message_unpin(MessageLimits::default(), Some(HashAlgorithm::Sha256))
-        .unwrap()
-}
-
-fn key(text: &str) -> [u8; 32] {
-    hex(text).try_into().unwrap()
-}
-
-fn secret(text: &str) -> Secret {
-    Secret::new(&hex(text)).unwrap()
-}
-
-fn assert_secret(secret: &TrafficSecret, expected: &str) {
-    assert_eq!(secret.as_bytes(), hex(expected));
-}
-
-fn sha256(parts: &[&[u8]]) -> Vec<u8> {
-    let backend = AwsLcBackend;
-    let mut hash = nitori_crypto::Hash::start(
-        &backend,
-        backend.hash_algorithm(HashAlgorithm::Sha256).unwrap(),
-    );
-    for part in parts {
-        hash.update(part);
-    }
-    hash.finish().as_bytes().to_vec()
-}
-
-/// HKDF-Expand-Label with SHA-256, written out here apart from the crate.
-fn expand_label(secret: &[u8], label: &[u8], context: &[u8], len: u8) -> Vec<u8> {
-    let backend = AwsLcBackend;
-    let sha256 = backend.hash_algorithm(HashAlgorithm::Sha256).unwrap();
-    let mut info = vec![0, len, 6 + label.len() as u8];
-    info.extend_from_slice(b"tls13 ");
-    info.extend_from_slice(label);
-    info.push(context.len() as u8);
-    info.extend_from_slice(context);
-    let prk = Secret::new(secret).unwrap();
-    backend
-        .expand(sha256, &prk, &[&info], ExpandLength::new(len).unwrap())
-        .as_bytes()
-        .to_vec()
-}
-
-/// Checks that `exporter` holds the exporter_master_secret `expected`, by
-/// what it exports.
-fn assert_exporter(exporter: &Exporter<TraceBackend>, expected: &str) {
-    let label = b"EXPORTER-nitori test";
-    let derived = expand_label(&hex(expected), label, &sha256(&[]), 32);
-    let value = expand_label(&derived, b"exporter", &sha256(&[b"context"]), 32);
-    let exported = exporter.export(
-        &ExporterLabel::new(label).unwrap(),
-        b"context",
-        ExpandLength::new(32).unwrap(),
-    );
-    assert_eq!(exported.as_bytes(), value);
-}
-
-/// The ticket PSK of nonce 00 00 from the resumption_master_secret
-/// `expected`.
-fn ticket_psk(expected: &str) -> Vec<u8> {
-    expand_label(&hex(expected), b"resumption", &[0, 0], 32)
-}
-
-/// The content of a server's CertificateVerify over `transcript`.
-fn certificate_verify_content(transcript: &[&[u8]]) -> Vec<u8> {
-    let mut content = vec![0x20; 64];
-    content.extend_from_slice(b"TLS 1.3, server CertificateVerify\0");
-    content.extend_from_slice(&sha256(transcript));
-    content
-}
+use backend::Expected;
+use nitori_crypto::{KeyExchange, StartedExchange as _};
 
 /// The signature of a CertificateVerify message.
 fn signature(certificate_verify: &str) -> Vec<u8> {
@@ -115,32 +15,6 @@ fn signature(certificate_verify: &str) -> Vec<u8> {
 }
 
 const PUBLIC_KEY: &[u8] = b"the leaf key";
-
-/// The nonce of the ticket of §3.
-fn nonce() -> TicketNonce<&'static [u8]> {
-    TicketNonce::new(&[0, 0][..]).unwrap()
-}
-
-#[test]
-fn a_traffic_secret_is_as_long_as_its_hash() {
-    let error = TrafficSecret::new(HashAlgorithm::Sha384, &[0; 32]).unwrap_err();
-    assert_eq!((error.expected, error.actual), (48, 32));
-    let mut secret = TrafficSecret::zeroed(HashAlgorithm::Sha384);
-    secret.as_mut_bytes().fill(0x5a);
-    assert_eq!(secret.hash(), HashAlgorithm::Sha384);
-    assert_eq!(secret.as_bytes(), [0x5a; 48]);
-    assert_eq!(format!("{secret:?}"), "TrafficSecret { hash: Sha384, .. }");
-}
-
-#[test]
-fn labels_and_nonces_are_bounded() {
-    assert_eq!(ExporterLabel::new(&[][..]).unwrap_err().length(), 0);
-    assert!(ExporterLabel::new(&[0; 1][..]).is_ok());
-    assert!(ExporterLabel::new(&[0; 249][..]).is_ok());
-    assert_eq!(ExporterLabel::new(&[0; 250][..]).unwrap_err().length(), 250);
-    assert!(TicketNonce::new(&[0; 255][..]).is_ok());
-    assert_eq!(TicketNonce::new(&[0; 256][..]).unwrap_err().length(), 256);
-}
 
 fn s3_client_backend(content: Vec<u8>) -> TraceBackend {
     TraceBackend::new(
@@ -200,9 +74,7 @@ fn s3_client() {
 }
 
 /// The client's certificate branch of §3, after EncryptedExtensions.
-fn s3_certificate_branch(
-    content: Vec<u8>,
-) -> kasen_handshake::schedule::AwaitingCertificateAuthentication<TraceBackend> {
+fn s3_certificate_branch(content: Vec<u8>) -> AwaitingCertificateAuthentication<TraceBackend> {
     let backend = s3_client_backend(content);
     let (handshake, _) = Transcript::<Client, _>::new(&backend, backend.sha256())
         .add(&hex(s3::CLIENT_HELLO))
@@ -254,29 +126,6 @@ fn s3_client_checks_the_signature() {
         CertificateVerifyError::UnsupportedScheme { .. }
     ));
     assert_eq!(error.alert(), AlertDescription::ILLEGAL_PARAMETER);
-}
-
-/// The bytes of the §4 ClientHello after the part the binder covers.
-fn s4_binders() -> Vec<u8> {
-    let hello = hex(s4::CLIENT_HELLO);
-    hello[hex(s4::CLIENT_HELLO_PREFIX).len()..].to_vec()
-}
-
-fn s4_psk() -> ResumptionPsk {
-    ResumptionPsk::new(secret(s4::PSK))
-}
-
-#[test]
-fn s4_server_checks_the_binder() {
-    let backend = TraceBackend::new(key(s4::SERVER_PRIVATE), None);
-    let early = Transcript::<Server, _>::new(&backend, backend.sha256())
-        .add(&hex(s4::CLIENT_HELLO_PREFIX))
-        .early_secret_with_psk(s4_psk());
-    early.verify_binder(&hex(s4::BINDER)).unwrap();
-    let mut tampered = hex(s4::BINDER);
-    tampered[0] ^= 1;
-    let error = early.verify_binder(&tampered).unwrap_err();
-    assert_eq!(error.alert(), AlertDescription::DECRYPT_ERROR);
 }
 
 #[test]
@@ -354,13 +203,6 @@ fn a_declined_psk_leaves_the_early_secret_without_it() {
         .unwrap();
     assert!(!handshake.resumed());
     assert_secret(&keys.send, s3::CLIENT_HANDSHAKE_TRAFFIC);
-}
-
-/// The message_hash message that stands for the first ClientHello of §5.
-fn s5_message_hash() -> Vec<u8> {
-    let mut message = vec![254, 0, 0, 32];
-    message.extend_from_slice(&sha256(&[&hex(s5::CLIENT_HELLO_1)]));
-    message
 }
 
 #[test]

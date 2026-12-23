@@ -26,7 +26,9 @@
 //! certificate checks, only borrow the verifier. The server's Finished is
 //! checked by the key schedule
 //! ([`Authenticated::server_finished`](crate::schedule::Authenticated::server_finished)).
-//! The key schedule is also public on its own, without any of these checks.
+//! The steps of the key schedule these checks are built on are the crate's
+//! own, so a handshake outside the crate reaches the server's authentication
+//! through them alone.
 //!
 //! What the types do not hold a handshake function to, and what goes wrong
 //! without it:

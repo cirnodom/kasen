@@ -2,7 +2,8 @@
 //! written by hand.
 
 use super::{
-    hostile_client::{AGE_ADD, CASE, GOOD, Hello, PSK, RETRY, hello, ticket, transcript},
+    hostile_client::{AGE_ADD, CASE, GOOD, Hello, PSK, RETRY, hello, ticket},
+    key_schedule::Transcript,
     *,
 };
 use kasen_handshake::{
@@ -75,7 +76,7 @@ fn a_client_hello_without_what_the_server_requires_is_refused() {
             Some((E::MissingKeyShare, AlertDescription::MISSING_EXTENSION)),
         ),
     ] {
-        let message = hello(spec, &Bytes::from_static(&[9; 16]), transcript());
+        let message = hello(spec, &Bytes::from_static(&[9; 16]), Transcript::new());
         let failure = check(&message).err().map(|error| match error {
             ClientHelloError::Requirement { source } => (source, source.alert()),
             other => panic!("{other:?}"),
@@ -94,7 +95,11 @@ fn a_client_that_offers_protocols_needs_one_selected() {
     };
     let message = |protocol| {
         let spec = Hello { protocol, ..GOOD };
-        checked(&hello(spec, &Bytes::from_static(&[9; 16]), transcript()))
+        checked(&hello(
+            spec,
+            &Bytes::from_static(&[9; 16]),
+            Transcript::new(),
+        ))
     };
     let selection = |protocol, selected| {
         Selection::check(&AwsLcBackend, message(protocol), selected, &choice())
@@ -120,7 +125,7 @@ fn a_second_hello_keeps_the_selected_protocol() {
             checked(&hello(
                 Hello { protocol, ..spec },
                 &Bytes::from_static(&[9; 16]),
-                transcript(),
+                Transcript::new(),
             ))
         };
         let Ok(SelectionOutcome::Retry(request)) = Selection::check(
@@ -157,7 +162,7 @@ fn a_checked_client_hello_has_no_session_id() {
         session_id: &[1; 8],
         ..GOOD
     };
-    let message = hello(spec, &Bytes::from_static(&[9; 16]), transcript());
+    let message = hello(spec, &Bytes::from_static(&[9; 16]), Transcript::new());
     let result = check(&message);
     assert!(matches!(
         result,
@@ -182,7 +187,7 @@ fn a_choice_the_client_did_not_offer_is_refused() {
             ))
         }
     }
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
+    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), Transcript::new());
     let result = Selection::check(&AwsLcBackend, checked(&message), selected(), &Unoffered);
     assert!(matches!(result, Err(SelectionError::SuiteNotOffered)));
 }
@@ -203,7 +208,7 @@ fn a_group_the_client_did_not_offer_is_refused() {
             ))
         }
     }
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
+    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), Transcript::new());
     let result = Selection::check(&AwsLcBackend, checked(&message), selected(), &Unoffered);
     assert!(matches!(result, Err(SelectionError::GroupNotOffered)));
 }
@@ -221,7 +226,7 @@ fn verifying_a_resumption_checks_the_offer_itself() {
     };
     // psk_ke alone with the offered index, and psk_dhe_ke with one not offered.
     for (spec, psk_dhe, index) in [(psk_ke, false, 0), (GOOD, true, 1)] {
-        let message = hello(spec, &identity, transcript());
+        let message = hello(spec, &identity, Transcript::new());
         let hello = checked(&message);
         assert_eq!(hello.psk_dhe(), psk_dhe);
         assert_eq!(hello.offered_psks().is_some(), psk_dhe);
@@ -382,14 +387,18 @@ fn admits(
 /// binder over the transcript a client keeps.
 fn retried_hellos() -> (Vec<u8>, Vec<u8>) {
     let identity = Bytes::from_static(&[9; 16]);
-    let first = hello(RETRY.first, &identity, transcript());
-    let second = hello(GOOD, &identity, transcript().add(&first).retry(b"retry"));
+    let first = hello(RETRY.first, &identity, Transcript::new());
+    let second = hello(
+        GOOD,
+        &identity,
+        Transcript::new().add(&first).retry(b"retry"),
+    );
     (first, second)
 }
 
 #[test]
 fn early_data_needs_a_ticket_that_allows_it() {
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
+    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), Transcript::new());
     let scope = ResumptionScope::empty();
     assert!(admits(decide(select(&message), Some(fixed()), &scope)));
     let mut ticket = fixed();
@@ -400,7 +409,7 @@ fn early_data_needs_a_ticket_that_allows_it() {
 /// The policy's answer keeps replayed 0-RTT out (RFC 9846 §8).
 #[test]
 fn early_data_the_ticket_policy_refuses_is_not_admitted() {
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
+    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), Transcript::new());
     let mut ticket = fixed();
     ticket.admits = false;
     assert!(!admits(decide(
@@ -439,7 +448,7 @@ fn a_second_hello_taken_for_a_first_one_cannot_resume() {
 
 #[test]
 fn a_server_that_does_not_resume_says_why() {
-    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), transcript());
+    let message = hello(GOOD, &Bytes::from_static(&[9; 16]), Transcript::new());
     let mut expired = fixed();
     expired.state.resumable.authenticated_at = now() - Duration::from_secs(7200);
     let mut hash = fixed();
@@ -472,7 +481,7 @@ fn the_anti_replay_key_covers_the_client_hello_without_its_binders() {
         unknown_identity_last: true,
         ..GOOD
     };
-    let mut message = hello(spec, &Bytes::from_static(&[9; 16]), transcript());
+    let mut message = hello(spec, &Bytes::from_static(&[9; 16]), Transcript::new());
     let key_of = |message: &[u8]| {
         let key = core::cell::Cell::new(None);
         let mut ticket = fixed();

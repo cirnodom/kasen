@@ -2,7 +2,7 @@
 //!
 //! Each case is for one security check of the server, and fails without it.
 
-use super::*;
+use super::{key_schedule::Transcript, *};
 use kasen_handshake::{
     extension::pre_shared_key::{OfferedPsks, PskBinderEntry, PskIdentity},
     message::codec::ReadHandshakeMessageError,
@@ -153,11 +153,7 @@ pub(super) fn ticket(endpoints: &Endpoints, case: &Case) -> Bytes {
 
 /// A ClientHello with one PSK and early_data, its binder over `transcript`,
 /// which holds what precedes it.
-pub(super) fn hello(
-    spec: Hello,
-    identity: &Bytes,
-    transcript: Transcript<Client, AwsLcBackend>,
-) -> Vec<u8> {
+pub(super) fn hello(spec: Hello, identity: &Bytes, transcript: Transcript) -> Vec<u8> {
     let shares: Vec<_> = spec
         .shares
         .iter()
@@ -245,14 +241,8 @@ pub(super) fn hello(
     let (unbound, binders) = build(Bytes::from_static(&[0; 32]));
     let binder = transcript
         .add(&unbound[..unbound.len() - binders])
-        .early_secret_with_psk(ResumptionPsk::new(Secret::new(&PSK).unwrap()))
-        .binder();
-    build(Bytes::copy_from_slice(binder.as_bytes())).0
-}
-
-pub(super) fn transcript() -> Transcript<Client, AwsLcBackend> {
-    let hash = AwsLcBackend.hash_algorithm(HashAlgorithm::Sha256).unwrap();
-    Transcript::new(&AwsLcBackend, hash)
+        .binder(&PSK);
+    build(Bytes::from(binder)).0
 }
 
 /// What the server did: 0-RTT, and whether the ServerHello took the PSK.
@@ -350,13 +340,17 @@ fn drive(case: Case) -> Result<Outcome, Refused> {
                     }
                 };
             }
-            let first = hello(case.first, &identity, transcript());
+            let first = hello(case.first, &identity, Transcript::new());
             wire.server.input.levels[initial].extend(first.iter().copied());
             poll_all!();
             if let Some(second) = case.second {
                 let retry = core::mem::take(&mut wire.server.output.levels[initial]);
                 assert!(events.is_empty());
-                let second = hello(second, &identity, transcript().add(&first).retry(&retry));
+                let second = hello(
+                    second,
+                    &identity,
+                    Transcript::new().add(&first).retry(&retry),
+                );
                 wire.server.input.levels[initial].extend(second.iter().copied());
                 poll_all!();
             }

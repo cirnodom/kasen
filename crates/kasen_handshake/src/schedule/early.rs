@@ -7,7 +7,6 @@ use crate::{
     extension::pre_shared_key::PskIndex,
     message::message_hash::{MessageHash, codec::write_message_hash},
     role::{Client, HandshakeRole, Server},
-    server::selection::ServerKeyAgreement,
 };
 use core::marker::PhantomData;
 use nitori_crypto::{
@@ -20,7 +19,7 @@ use snafu::Snafu;
 /// It holds no secret, so it can be cloned to fork the transcript, as a
 /// client does to compute the binder of its first ClientHello while keeping
 /// the transcript for a HelloRetryRequest.
-pub struct Transcript<R, C: TlsCrypto> {
+pub(crate) struct Transcript<R, C: TlsCrypto> {
     chain: Chain<C>,
     role: PhantomData<R>,
 }
@@ -37,7 +36,7 @@ impl<R, C: TlsCrypto + Clone> Clone for Transcript<R, C> {
 impl<R: HandshakeRole, C: TlsCrypto + Clone> Transcript<R, C> {
     /// An empty transcript that hashes with `hash`, the hash of the selected
     /// cipher suite.
-    pub fn new(backend: &C, hash: Supported<C, HashAlgorithm>) -> Self {
+    pub(crate) fn new(backend: &C, hash: Supported<C, HashAlgorithm>) -> Self {
         Self {
             chain: Chain {
                 backend: backend.clone(),
@@ -49,7 +48,7 @@ impl<R: HandshakeRole, C: TlsCrypto + Clone> Transcript<R, C> {
     }
 
     /// Adds the bytes of a message, or of a part of one.
-    pub fn add(mut self, message: &[u8]) -> Self {
+    pub(crate) fn add(mut self, message: &[u8]) -> Self {
         self.chain.add(message);
         self
     }
@@ -57,7 +56,7 @@ impl<R: HandshakeRole, C: TlsCrypto + Clone> Transcript<R, C> {
     /// Replaces the first ClientHello, which the transcript holds alone,
     /// with the message_hash message that stands for it, and adds the
     /// HelloRetryRequest (RFC 9846 §4.1).
-    pub fn retry(mut self, hello_retry_request: &[u8]) -> Self {
+    pub(crate) fn retry(mut self, hello_retry_request: &[u8]) -> Self {
         let message = MessageHash::new(self.chain.current());
         let mut buffer = [0; 4 + 48];
         // invariant: the buffer holds the longest hash, so it has room for
@@ -71,7 +70,7 @@ impl<R: HandshakeRole, C: TlsCrypto + Clone> Transcript<R, C> {
     }
 
     /// The Early Secret without a PSK: HKDF-Extract(0, 0) (RFC 9846 §7.1).
-    pub fn early_secret(self) -> EarlySecret<R, C> {
+    pub(crate) fn early_secret(self) -> EarlySecret<R, C> {
         let zeros = self.chain.zeros();
         let early = self.chain.extract(zeros.as_bytes(), zeros.as_bytes());
         EarlySecret {
@@ -85,7 +84,7 @@ impl<R: HandshakeRole, C: TlsCrypto + Clone> Transcript<R, C> {
     ///
     /// The transcript holds the ClientHello up to its binders, which the
     /// binder covers; the rest of it is added to the value this returns.
-    pub fn early_secret_with_psk(self, psk: ResumptionPsk) -> PskEarlySecret<R, C> {
+    pub(crate) fn early_secret_with_psk(self, psk: ResumptionPsk) -> PskEarlySecret<R, C> {
         let zeros = self.chain.zeros();
         let early = self.chain.extract(zeros.as_bytes(), psk.0.as_bytes());
         PskEarlySecret {
@@ -97,7 +96,7 @@ impl<R: HandshakeRole, C: TlsCrypto + Clone> Transcript<R, C> {
 }
 
 /// The Early Secret without a PSK.
-pub struct EarlySecret<R, C: TlsCrypto> {
+pub(crate) struct EarlySecret<R, C: TlsCrypto> {
     chain: Chain<C>,
     early: Secret,
     role: PhantomData<R>,
@@ -134,26 +133,11 @@ fn handshake<R: HandshakeRole, C: TlsCrypto>(
 }
 
 impl<C: TlsCrypto + Clone> EarlySecret<Server, C> {
-    /// Adds the ServerHello the server wrote and derives the Handshake
-    /// Secret from the key exchange with the client share of a
-    /// [`Selection`](crate::server::selection::Selection), which this step
-    /// consumes.
-    ///
-    /// A handshake written from the pieces of [`server`](crate::server) takes
-    /// [`ServerEarlySecret::server_hello`](crate::server::selection::ServerEarlySecret::server_hello),
-    /// whose transcript is that of its selection. This step is for a server
-    /// that keeps a transcript of its own.
-    pub fn server_hello(
-        self,
-        agreement: ServerKeyAgreement,
-        server_hello: &[u8],
-    ) -> (HandshakeSecret<Server, C>, HandshakeTrafficSecrets) {
-        self.server_hello_with_shared(agreement.into_shared(), server_hello)
-    }
-
-    /// [`server_hello`](Self::server_hello) with the shared secret itself,
-    /// for the traces of RFC 8448, whose ClientHello is not one of QUIC.
-    pub(crate) fn server_hello_with_shared(
+    /// Adds the ServerHello the server wrote and derives the Handshake Secret
+    /// from the shared secret, which this step consumes. Outside the crate it
+    /// is reached through
+    /// [`ServerEarlySecret::server_hello`](crate::server::selection::ServerEarlySecret::server_hello).
+    pub(crate) fn server_hello(
         self,
         shared: Secret,
         server_hello: &[u8],
@@ -178,7 +162,7 @@ impl<C: TlsCrypto + Clone> EarlySecret<Client, C> {
     ///
     /// [`UnofferedPskError`] if the ServerHello selects a PSK, since the client
     /// offered none.
-    pub fn server_hello(
+    pub(crate) fn server_hello(
         self,
         shared: Secret,
         server_hello: &[u8],
@@ -199,7 +183,7 @@ impl<C: TlsCrypto + Clone> EarlySecret<Client, C> {
 
 /// The Early Secret of a resumption PSK. Only this Early Secret has PSK
 /// binders and 0-RTT.
-pub struct PskEarlySecret<R, C: TlsCrypto> {
+pub(crate) struct PskEarlySecret<R, C: TlsCrypto> {
     chain: Chain<C>,
     early: Secret,
     role: PhantomData<R>,
@@ -208,7 +192,7 @@ pub struct PskEarlySecret<R, C: TlsCrypto> {
 impl<R: HandshakeRole, C: TlsCrypto + Clone> PskEarlySecret<R, C> {
     /// Adds the bytes of a message, or of a part of one: the binders and
     /// what follows them, once the binder is computed or checked.
-    pub fn add(mut self, message: &[u8]) -> Self {
+    pub(crate) fn add(mut self, message: &[u8]) -> Self {
         self.chain.add(message);
         self
     }
@@ -229,13 +213,13 @@ impl<R: HandshakeRole, C: TlsCrypto + Clone> PskEarlySecret<R, C> {
 impl<C: TlsCrypto + Clone> PskEarlySecret<Client, C> {
     /// The binder of the PSK over the transcript so far, the ClientHello up
     /// to its binders (RFC 9846 §4.3.11.2).
-    pub fn binder(&self) -> Digest {
+    pub(crate) fn binder(&self) -> Digest {
         self.chain.verify_data(&self.binder_key())
     }
 
     /// The 0-RTT secret the client sends with, once the whole ClientHello is
     /// in the transcript.
-    pub fn early_send(&self) -> ZeroRttSendTrafficSecret {
+    pub(crate) fn early_send(&self) -> ZeroRttSendTrafficSecret {
         ZeroRttSendTrafficSecret(self.client_early_traffic())
     }
 
@@ -250,7 +234,7 @@ impl<C: TlsCrypto + Clone> PskEarlySecret<Client, C> {
     /// # Errors
     ///
     /// [`UnofferedPskError`] for an index other than 0, the one PSK offered.
-    pub fn server_hello(
+    pub(crate) fn server_hello(
         self,
         shared: Secret,
         server_hello: &[u8],
@@ -289,7 +273,7 @@ impl<C: TlsCrypto + Clone> PskEarlySecret<Server, C> {
     /// # Errors
     ///
     /// [`BinderMismatchError`] if it is not the binder.
-    pub fn verify_binder(&self, binder: &[u8]) -> Result<(), BinderMismatchError> {
+    pub(crate) fn verify_binder(&self, binder: &[u8]) -> Result<(), BinderMismatchError> {
         self.chain
             .check_verify_data(&self.binder_key(), binder)
             .map_err(|TagMismatchError| BinderMismatchError)

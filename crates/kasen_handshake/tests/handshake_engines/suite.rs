@@ -82,13 +82,11 @@ use kasen_handshake::{
         codec::ReadHandshakeMessageHostExt as _,
         server_hello::{ServerHelloMessage, codec::read_server_hello_message},
     },
-    role::Client,
-    schedule::{Authentication, HandshakeSecret, Transcript},
     version::ProtocolVersion,
 };
 use nitori_call::{LentCall, Receiver};
 use nitori_crypto::{ExpandLength, NamedGroup};
-use nitori_crypto::{Hash as _, HashAlgorithm, KeyExchange, SignatureScheme, StartedExchange as _};
+use nitori_crypto::{HashAlgorithm, KeyExchange, SignatureScheme, StartedExchange as _};
 use nitori_crypto_aws_lc::AwsLcBackend;
 use nitori_sync::MutexSynchronization;
 use std::{
@@ -658,6 +656,7 @@ mod failures;
 mod full_handshake;
 mod handshake_steps;
 mod hostile_client;
+mod key_schedule;
 mod layers_state;
 mod post_handshake;
 mod protocol_offer;

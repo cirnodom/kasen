@@ -1,7 +1,7 @@
 //! Tests for lazy `ClientHelloKey` evaluation and RFC 8446 §8.2 prefix-only
 //! hashing (binders excluded) in `Opened::admit_early_data`.
 
-use super::*;
+use super::{key_schedule::Transcript, *};
 use core::future::{Ready, ready};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use kasen_handshake::{
@@ -10,7 +10,7 @@ use kasen_handshake::{
     crypto::TlsCrypto,
     extension::pre_shared_key::{OfferedPsks, PskBinderEntry, PskIdentity, PskIndex},
     message::new_session_ticket::{TicketLifetime, TicketNonce},
-    schedule::{ResumptionPsk, Transcript},
+    schedule::ResumptionPsk,
     server::ticket::{
         ClientHelloKey, Issuing, Opened, Resumable, SealTicketError, Ticket, TicketPolicy,
         TicketSlot, TicketState,
@@ -478,12 +478,7 @@ fn admit_early_data_closure_skips_hashing_when_not_called() {
 /// Rewrites a single-PSK ClientHello to carry a second dummy PSK identity and
 /// binder, recomputing the valid binder for identity 0 over the truncated
 /// hello.
-fn add_second_psk_and_rebind(
-    bytes: &mut Vec<u8>,
-    psk: &ResumptionPsk,
-    hash_alg: HashAlgorithm,
-    second_binder_byte: u8,
-) {
+fn add_second_psk_and_rebind(bytes: &mut Vec<u8>, psk: &ResumptionPsk, second_binder_byte: u8) {
     use kasen_handshake::message::client_hello::codec::read_client_hello;
     let parsed = read_client_hello(&mut Bytes::copy_from_slice(bytes)).unwrap();
     let offered = parsed.pre_shared_key().unwrap();
@@ -515,16 +510,12 @@ fn add_second_psk_and_rebind(
     let mut out = Vec::with_capacity(rebuilt.encoded_len());
     write_client_hello(&mut out, &rebuilt);
     let covered = out.len() - rebuilt.binders_len().unwrap();
-    let hash = AwsLcBackend.hash_algorithm(hash_alg).unwrap();
-    let psk_copy = ResumptionPsk::new(Secret::new(psk.secret().as_bytes()).unwrap());
-    let early = Transcript::<Client, _>::new(&AwsLcBackend, hash)
+    let binder0 = Transcript::new()
         .add(&out[..covered])
-        .early_secret_with_psk(psk_copy);
-    let binder0 = early.binder();
+        .binder(psk.secret().as_bytes());
     // Layout of `out[covered..]`: 2-byte binders_len, 1-byte binder0_len, binder0, ...
     let binder0_start = covered + 2 + 1;
-    out[binder0_start..binder0_start + binder0.as_bytes().len()]
-        .copy_from_slice(binder0.as_bytes());
+    out[binder0_start..binder0_start + binder0.len()].copy_from_slice(&binder0);
     *bytes = out;
 }
 
@@ -565,7 +556,7 @@ fn client_hello_key_covers_only_authenticated_prefix_excluding_binders() {
     // binder.
     for binder2_byte in [0xaa_u8, 0x55_u8] {
         let mut ch_bytes = base_ch.clone();
-        add_second_psk_and_rebind(&mut ch_bytes, &psk, HashAlgorithm::Sha256, binder2_byte);
+        add_second_psk_and_rebind(&mut ch_bytes, &psk, binder2_byte);
 
         let mut wire = Wire::new();
         wire.server.input.levels[index(CryptoLevel::Initial)].extend(ch_bytes);

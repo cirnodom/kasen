@@ -75,6 +75,12 @@ role of a server or a client as a type parameter. Each step consumes the one
 before: the Handshake traffic secrets need the ServerHello, the 1-RTT secrets
 need the server's Finished, and a client reads the server's Finished only after
 the server has authenticated with a certificate or with the PSK it accepted.
+
+The chain begins inside the crate: the transcript, the Early Secrets and a
+client's steps up to the server's authentication take any bytes, so a
+handshake outside the crate reaches the chain only through the checks, from a
+server's Handshake Secret and from a client's authenticated server on.
+
 The chain derives, over a backend with the capabilities of `nitori_crypto`:
 
 - the traffic secrets for QUIC packet protection, each with the hash of its
@@ -107,8 +113,8 @@ connection beside its services in the same way.
 
 The functions are written with public items alone: the messages, the checks in
 [`server::hello`], [`server::selection`], [`server::resumption`] and
-[`client::checks`], and the key schedule. A handshake that needs another order
-is a function of the application's own over the same items.
+[`client::checks`], and the key schedule those lead to. A handshake that needs
+another order is a function of the application's own over the same items.
 
 ## Handshake engines
 

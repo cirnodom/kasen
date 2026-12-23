@@ -80,16 +80,6 @@ pub use handshake::handshake;
 /// }
 /// ```
 ///
-/// and neither does the Early Secret of the schedule:
-///
-/// ```compile_fail,E0308
-/// use kasen_handshake::{crypto::TlsCrypto, role::Server, schedule::EarlySecret};
-///
-/// fn unchecked<C: TlsCrypto + Clone>(early: EarlySecret<Server, C>, shared: nitori_crypto::Secret) {
-///     let _ = early.server_hello(shared, &[]);
-/// }
-/// ```
-///
 /// No other code makes a key exchange of that type:
 ///
 /// ```compile_fail,E0451
@@ -197,22 +187,10 @@ pub use handshake::handshake;
 ///
 /// A PSK leads to a Handshake Secret or a 0-RTT secret only through
 /// [`VerifiedResumption`](resumption::VerifiedResumption), not through the
-/// schedule, even with a binder that verified:
+/// schedule, whose Early Secret of a PSK is the crate's own:
 ///
-/// ```compile_fail,E0624
-/// use kasen_handshake::{crypto::TlsCrypto, role::Server, schedule::PskEarlySecret};
-///
-/// fn unverified<C: TlsCrypto + Clone>(early: PskEarlySecret<Server, C>, shared: nitori_crypto::Secret) {
-///     let _ = early.server_hello(shared, &[]);
-/// }
-/// ```
-///
-/// ```compile_fail,E0624
-/// use kasen_handshake::{crypto::TlsCrypto, role::Server, schedule::PskEarlySecret};
-///
-/// fn unadmitted<C: TlsCrypto + Clone>(early: PskEarlySecret<Server, C>) {
-///     let _ = early.early_receive();
-/// }
+/// ```compile_fail,E0603
+/// use kasen_handshake::schedule::PskEarlySecret;
 /// ```
 ///
 /// A resumption admits 0-RTT once:
