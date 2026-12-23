@@ -110,12 +110,8 @@ impl SubjectPublicKey {
 fn parse(spki: &[u8]) -> Result<(Option<PublicKeyAlgorithm>, &[u8]), MalformedDerError> {
     let mut fields = Reader::new(Reader::single(spki, der::SEQUENCE)?);
     let mut identifier = Reader::new(fields.expect(der::SEQUENCE)?.contents);
-    let bits = fields.expect(der::BIT_STRING)?.contents;
+    let key = der::whole_octets(fields.read()?)?;
     if !fields.is_empty() {
-        return Err(MalformedDerError);
-    }
-    let (&unused, key) = bits.split_first().ok_or(MalformedDerError)?;
-    if unused != 0 {
         return Err(MalformedDerError);
     }
     let oid = identifier.expect(der::OBJECT_IDENTIFIER)?.contents;

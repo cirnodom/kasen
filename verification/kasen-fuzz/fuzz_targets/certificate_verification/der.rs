@@ -1,6 +1,6 @@
 //! A reference reading of the DER (ITU-T X.690 §10) that the certificate
-//! target compares with: keys, the fields of an anchor and the
-//! precertificate.
+//! target compares with: keys, the fields of an anchor, the precertificate and
+//! the signature algorithm.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Algorithm {
@@ -111,13 +111,26 @@ pub fn public_key(spki: &[u8]) -> Option<(Algorithm, &[u8])> {
     Some((algorithm, key))
 }
 
-/// The fields of the TBSCertificate of a certificate. What follows it, the
-/// signature, is not read: it is for path validation, not for a log.
+/// The fields of the TBSCertificate of a certificate. What follows it is not
+/// read: [`signature_algorithm`] does.
 fn tbs(mut certificate: &[u8]) -> Option<Vec<Element<'_>>> {
     let outer = element(&mut certificate).filter(|outer| outer.tag == SEQUENCE)?;
     let mut parts = outer.contents;
     let first = element(&mut parts).filter(|first| first.tag == SEQUENCE)?;
     elements(first.contents)
+}
+
+/// The algorithm that follows the TBSCertificate, when that, the algorithm
+/// and a signature of whole octets are all of `certificate`.
+pub fn signature_algorithm(certificate: &[u8]) -> Option<&[u8]> {
+    let parts = single(certificate, SEQUENCE)?;
+    let [_, algorithm, signature] = parts.as_slice() else {
+        return None;
+    };
+    let (0x03, [0, ..]) = (signature.tag, signature.contents) else {
+        return None;
+    };
+    Some(algorithm.encoded)
 }
 
 /// The subject of a certificate and its whole SubjectPublicKeyInfo.

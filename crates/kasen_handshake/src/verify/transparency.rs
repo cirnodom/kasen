@@ -230,7 +230,10 @@ pub enum StaleLogListAction {
 /// such SCTs, a longer one 3; at least 2 of them come from different
 /// operators, and at least 1 from a log that is not Retired.
 ///
-/// SCTs sent in the handshake or in an OCSP response are not considered.
+/// SCTs sent in the handshake or in an OCSP response are not considered. The
+/// signature of the certificate itself is not verified: that is for path
+/// validation, which [`WebPkiVerifier`](super::WebPkiVerifier) does before it
+/// runs the policy.
 ///
 /// The list can be replaced while the policy is in use. Once it is older
 /// than the maximum age, the policy acts by its [`StaleLogListAction`]: by
@@ -458,13 +461,26 @@ struct Leaf<'a> {
 }
 
 impl<'a> Leaf<'a> {
+    /// Reads `certificate`, a DER Certificate (RFC 5280 §4.1).
+    ///
+    /// The signature is read for its form alone: verifying it is for path
+    /// validation, and a log signs only the TBSCertificate.
     fn parse(certificate: &'a [u8]) -> Result<Self, MalformedDerError> {
         let mut parts = Reader::new(Reader::single(certificate, der::SEQUENCE)?);
         let tbs = parts.expect(der::SEQUENCE)?.contents;
+        let signature_algorithm = parts.expect(der::SEQUENCE)?;
+        der::whole_octets(parts.read()?)?;
+        if !parts.is_empty() {
+            return Err(MalformedDerError);
+        }
         let mut fields = Reader::new(tbs);
         fields.optional(0xa0)?;
         fields.expect(der::INTEGER)?;
-        fields.expect(der::SEQUENCE)?;
+        // The signature is of the algorithm that the TBSCertificate names
+        // (RFC 5280 §4.1.1.2, §4.1.2.3).
+        if fields.expect(der::SEQUENCE)?.encoded != signature_algorithm.encoded {
+            return Err(MalformedDerError);
+        }
         fields.expect(der::SEQUENCE)?;
         let mut validity = Reader::new(fields.expect(der::SEQUENCE)?.contents);
         let not_before = der::read_time(validity.read()?)?;
@@ -582,67 +598,194 @@ mod tests {
     use super::{Leaf, SCT_LIST};
     use crate::verify::der::{self, MalformedDerError, wrap};
 
-    /// A certificate with `serial` as the contents of its serial number, and
-    /// `critical` as those of the critical field of its SCT list extension,
-    /// if it is there.
-    fn certificate(serial: &[u8], critical: Option<&[u8]>) -> Vec<u8> {
-        let validity = [
-            wrap(der::UTC_TIME, b"260929000000Z"),
-            wrap(der::UTC_TIME, b"261228000000Z"),
-        ]
-        .concat();
-        let sct_list = [
-            wrap(der::OBJECT_IDENTIFIER, SCT_LIST),
-            critical.map_or_else(Vec::new, |critical| wrap(der::BOOLEAN, critical)),
-            wrap(der::OCTET_STRING, &wrap(der::OCTET_STRING, b"scts")),
-        ]
-        .concat();
-        let extensions = wrap(der::SEQUENCE, &wrap(der::SEQUENCE, &sct_list));
-        let tbs = [
-            wrap(der::INTEGER, serial),
-            // The signature algorithm and the issuer, not read.
-            wrap(der::SEQUENCE, &[]),
-            wrap(der::SEQUENCE, &[]),
-            wrap(der::SEQUENCE, &validity),
-            // The subject and its key, not read.
-            wrap(der::SEQUENCE, &[]),
-            wrap(der::SEQUENCE, &[]),
-            wrap(0xa3, &extensions),
-        ]
-        .concat();
-        wrap(der::SEQUENCE, &wrap(der::SEQUENCE, &tbs))
+    /// sha256WithRSAEncryption, with its NULL parameters.
+    const SHA256_RSA: &[u8] = &[
+        0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00,
+    ];
+
+    /// ecdsa-with-SHA256.
+    const SHA256_ECDSA: &[u8] = &[
+        0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02,
+    ];
+
+    /// A signature of whole octets.
+    const SIGNATURE: &[u8] = &[der::BIT_STRING, 0x03, 0x00, 0x51, 0x67];
+
+    /// The version field of a v3 certificate.
+    const V3: &[u8] = &[0xa0, 0x03, der::INTEGER, 0x01, 0x02];
+
+    /// The parts of a certificate that the tests change.
+    struct Certificate<'a> {
+        /// The version field, or nothing.
+        version: &'a [u8],
+        /// The contents of the serial number.
+        serial: &'a [u8],
+        /// The unique identifiers, or nothing.
+        unique_ids: &'a [u8],
+        /// Whether there are extensions: the SCT list.
+        extensions: bool,
+        /// The contents of the critical field of the SCT list, if it is
+        /// there.
+        critical: Option<&'a [u8]>,
+        /// What follows the TBSCertificate.
+        after_tbs: &'a [&'a [u8]],
+    }
+
+    impl Default for Certificate<'_> {
+        fn default() -> Self {
+            Self {
+                version: V3,
+                serial: &[0x01],
+                unique_ids: &[],
+                extensions: true,
+                critical: None,
+                after_tbs: &[SHA256_RSA, SIGNATURE],
+            }
+        }
+    }
+
+    impl Certificate<'_> {
+        fn encode(&self) -> Vec<u8> {
+            let validity = [
+                wrap(der::UTC_TIME, b"260929000000Z"),
+                wrap(der::UTC_TIME, b"261228000000Z"),
+            ]
+            .concat();
+            let sct_list = [
+                wrap(der::OBJECT_IDENTIFIER, SCT_LIST),
+                self.critical
+                    .map_or_else(Vec::new, |critical| wrap(der::BOOLEAN, critical)),
+                wrap(der::OCTET_STRING, &wrap(der::OCTET_STRING, b"scts")),
+            ]
+            .concat();
+            let extensions = wrap(der::SEQUENCE, &wrap(der::SEQUENCE, &sct_list));
+            let tbs = [
+                self.version.to_vec(),
+                wrap(der::INTEGER, self.serial),
+                SHA256_RSA.to_vec(),
+                // The issuer, not read.
+                wrap(der::SEQUENCE, &[]),
+                wrap(der::SEQUENCE, &validity),
+                // The subject and its key, not read.
+                wrap(der::SEQUENCE, &[]),
+                wrap(der::SEQUENCE, &[]),
+                self.unique_ids.to_vec(),
+                if self.extensions {
+                    wrap(0xa3, &extensions)
+                } else {
+                    Vec::new()
+                },
+            ]
+            .concat();
+            let parts = [wrap(der::SEQUENCE, &tbs), self.after_tbs.concat()].concat();
+            wrap(der::SEQUENCE, &parts)
+        }
+
+        /// Whether the certificate is read, with its SCT list.
+        fn is_read(&self) -> bool {
+            match Leaf::parse(&self.encode()) {
+                Ok(leaf) => {
+                    assert_eq!(leaf.timestamps, self.extensions.then_some(&b"scts"[..]));
+                    true
+                }
+                Err(MalformedDerError) => false,
+            }
+        }
     }
 
     #[test]
     fn a_serial_number_is_read_in_its_shortest_form_only() {
+        let is_read = |serial| {
+            Certificate {
+                serial,
+                ..Certificate::default()
+            }
+            .is_read()
+        };
         // Zero and negative numbers are DER, and in use (RFC 5280 §4.1.2.2).
         for serial in [&[0x01][..], &[0x00, 0x80], &[0x00], &[0x80]] {
-            let certificate = certificate(serial, None);
-            let leaf = Leaf::parse(&certificate).unwrap();
-            assert_eq!(leaf.timestamps, Some(&b"scts"[..]));
+            assert!(is_read(serial), "{serial:02x?}");
         }
         for serial in [&[][..], &[0x00, 0x01], &[0xff, 0x80]] {
-            assert_eq!(
-                Leaf::parse(&certificate(serial, None)).err(),
-                Some(MalformedDerError)
-            );
+            assert!(!is_read(serial), "{serial:02x?}");
         }
     }
 
     #[test]
     fn the_critical_field_of_the_sct_list_is_a_boolean() {
+        let is_read = |critical| {
+            Certificate {
+                critical: Some(critical),
+                ..Certificate::default()
+            }
+            .is_read()
+        };
         // FALSE is the default, which DER leaves out (X.690 §11.5), but
         // certificates have it.
         for critical in [&[0xff][..], &[0x00]] {
-            let certificate = certificate(&[0x01], Some(critical));
-            let leaf = Leaf::parse(&certificate).unwrap();
-            assert_eq!(leaf.timestamps, Some(&b"scts"[..]));
+            assert!(is_read(critical), "{critical:02x?}");
         }
         for critical in [&[][..], &[0x01], &[0xff, 0xff]] {
-            assert_eq!(
-                Leaf::parse(&certificate(&[0x01], Some(critical))).err(),
-                Some(MalformedDerError)
-            );
+            assert!(!is_read(critical), "{critical:02x?}");
+        }
+    }
+
+    #[test]
+    fn the_signature_ends_a_certificate() {
+        let is_read = |after_tbs| {
+            Certificate {
+                after_tbs,
+                ..Certificate::default()
+            }
+            .is_read()
+        };
+        assert!(is_read(&[SHA256_RSA, SIGNATURE]));
+        for after_tbs in [
+            &[][..],
+            &[SHA256_RSA],
+            &[SIGNATURE],
+            &[SIGNATURE, SHA256_RSA],
+            &[SHA256_RSA, SIGNATURE, &[der::NULL, 0x00]],
+            &[SHA256_RSA, SIGNATURE, &[0x00]],
+            // Not a BIT STRING.
+            &[SHA256_RSA, &[der::OCTET_STRING, 0x03, 0x00, 0x51, 0x67]],
+        ] {
+            assert!(!is_read(after_tbs), "{after_tbs:02x?}");
+        }
+        let mut followed = Certificate::default().encode();
+        followed.push(0x00);
+        assert_eq!(Leaf::parse(&followed).err(), Some(MalformedDerError));
+    }
+
+    #[test]
+    fn a_signature_is_whole_octets() {
+        for signature in [
+            &[der::BIT_STRING, 0x00][..],
+            &[der::BIT_STRING, 0x03, 0x01, 0x51, 0x66],
+            &[der::BIT_STRING, 0x03, 0x08, 0x51, 0x67],
+        ] {
+            let certificate = Certificate {
+                after_tbs: &[SHA256_RSA, signature],
+                ..Certificate::default()
+            };
+            assert!(!certificate.is_read(), "{signature:02x?}");
+        }
+    }
+
+    #[test]
+    fn the_signature_algorithm_is_the_one_in_the_tbs_certificate() {
+        let without_parameters = wrap(der::SEQUENCE, &SHA256_RSA[2..13]);
+        for algorithm in [
+            SHA256_ECDSA,
+            &without_parameters,
+            &wrap(der::SEQUENCE, &[]),
+            &wrap(der::OCTET_STRING, &SHA256_RSA[2..]),
+        ] {
+            let certificate = Certificate {
+                after_tbs: &[algorithm, SIGNATURE],
+                ..Certificate::default()
+            };
+            assert!(!certificate.is_read(), "{algorithm:02x?}");
         }
     }
 }

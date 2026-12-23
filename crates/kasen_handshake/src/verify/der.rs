@@ -1,6 +1,6 @@
 //! A minimal DER reader for the parts of X.509 the verifier reads itself:
-//! the SubjectPublicKeyInfo of a key, and the validity and extensions of a
-//! certificate.
+//! the SubjectPublicKeyInfo of a key, and the validity, the extensions and the
+//! form of the signature of a certificate.
 //!
 //! It reads definite-length elements with one-byte tags, which is all DER
 //! that X.509 uses, and keeps every element's exact bytes, so that a
@@ -139,6 +139,15 @@ impl<'a> Reader<'a> {
             return Err(MalformedDerError);
         }
         Ok(element.contents)
+    }
+}
+
+/// The octets of a BIT STRING that is a whole number of them, as a key and
+/// a signature are: its first octet counts the unused bits (X.690 §8.6).
+pub(crate) fn whole_octets<'a>(element: Element<'a>) -> Result<&'a [u8], MalformedDerError> {
+    match (element.tag, element.contents) {
+        (BIT_STRING, [0, octets @ ..]) => Ok(octets),
+        _ => Err(MalformedDerError),
     }
 }
 

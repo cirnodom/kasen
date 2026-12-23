@@ -22,7 +22,9 @@
 //!   the intermediate does (RFC 5280 §6.1.3 (a)); a changed root verifies only
 //!   with the name and the key of the anchor unchanged (§6.1.1 (d));
 //! - the CT policy accepts an edited certificate only with the precertificate
-//!   the logs signed, and the issuer's key, unchanged (RFC 6962 §3.2);
+//!   the logs signed, and the issuer's key, unchanged (RFC 6962 §3.2), and
+//!   only when the algorithm of the TBSCertificate and a signature are what
+//!   follows it (RFC 5280 §4.1);
 //! - the chain verifies for the names of the leaf alone, within its validity,
 //!   and, unless the policy skips the check, within the age of the log list.
 #![no_main]
@@ -256,6 +258,12 @@ fn transparency(input: &[u8]) {
                 der::precertificate(&leaf),
                 der::precertificate(LEAF),
                 "an edited precertificate is accepted"
+            );
+            let algorithm = der::signature_algorithm(LEAF).expect("the leaf");
+            assert_eq!(
+                der::signature_algorithm(&leaf),
+                Some(algorithm),
+                "a certificate that ends otherwise is accepted"
             );
         }
         Err(error) => assert!(
