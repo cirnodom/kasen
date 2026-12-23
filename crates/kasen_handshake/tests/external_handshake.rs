@@ -34,3 +34,5 @@ mod suite;
 mod closing;
 #[path = "handshake_functions/configuration.rs"]
 mod configuration;
+#[path = "handshake_functions/waiting.rs"]
+mod waiting;
