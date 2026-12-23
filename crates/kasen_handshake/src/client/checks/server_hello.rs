@@ -742,6 +742,17 @@ impl CheckRetriedServerHelloError {
     /// The alert the failure calls for.
     pub fn alert(&self) -> AlertDescription {
         match self {
+            // The HelloRetryRequest settled TLS 1.3, which requires
+            // supported_versions (RFC 9846 §4.2.4, §9.2).
+            Self::Read {
+                source: ReadServerHelloMessageError::SupportedVersionsAbsent,
+            }
+            | Self::ServerHello {
+                source:
+                    ServerHelloError::Field {
+                        source: HelloFieldError::Version { version: None },
+                    },
+            } => AlertDescription::MISSING_EXTENSION,
             Self::Read { source } => source.alert(),
             Self::SecondRetry => AlertDescription::UNEXPECTED_MESSAGE,
             Self::RetrySuite { .. } => AlertDescription::ILLEGAL_PARAMETER,
@@ -751,7 +762,10 @@ impl CheckRetriedServerHelloError {
 }
 
 impl HelloFieldError {
-    /// The alert the failure calls for.
+    /// The alert the failure calls for in a first ServerHello. Without
+    /// `supported_versions` that is of an earlier version: protocol_version.
+    /// In a HelloRetryRequest, and in the ServerHello after one, the extension
+    /// is missing: the errors around this one give missing_extension.
     pub fn alert(&self) -> AlertDescription {
         match self {
             Self::Version { version: None } => AlertDescription::PROTOCOL_VERSION,
@@ -767,6 +781,11 @@ impl RetryRequestError {
     /// The alert the failure calls for.
     pub fn alert(&self) -> AlertDescription {
         match self {
+            // Its random marks a HelloRetryRequest as TLS 1.3, which requires
+            // supported_versions (RFC 9846 §4.2.4, §9.2).
+            Self::Field {
+                source: HelloFieldError::Version { version: None },
+            } => AlertDescription::MISSING_EXTENSION,
             Self::Field { source } => source.alert(),
             Self::RetryGroup { .. } | Self::RetryWithoutChange => {
                 AlertDescription::ILLEGAL_PARAMETER

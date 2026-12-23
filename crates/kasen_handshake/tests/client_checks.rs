@@ -300,6 +300,23 @@ fn a_server_hello_that_does_not_fit_the_offer_is_refused() {
     ));
 }
 
+/// RFC 9846 §4.2.4, §9.2: a HelloRetryRequest exists only in TLS 1.3, which
+/// requires supported_versions.
+#[test]
+fn a_retry_request_without_supported_versions_misses_an_extension() {
+    let request = server_hello(RETRY_RANDOM, &[], AES_128, &[(51, &[0, 0x17])]);
+    let error = reply_error(false, request);
+    assert!(matches!(
+        error,
+        CheckReplyError::HelloRetryRequest {
+            source: RetryRequestError::Field {
+                source: HelloFieldError::Version { version: None }
+            }
+        }
+    ));
+    assert_eq!(error.alert(), AlertDescription::MISSING_EXTENSION);
+}
+
 #[test]
 fn a_retry_request_that_changes_nothing_it_may_is_refused() {
     use CheckReplyError::HelloRetryRequest;
@@ -362,6 +379,14 @@ fn the_reply_after_a_retry_keeps_to_the_retry() {
     let sent = retried(AES_128);
     assert!(!sent.offered().has_extension(ExtensionType::EARLY_DATA));
     assert!(sent.check_server_hello(&hello(AES_128, false)).is_ok());
+
+    // TLS 1.3 is settled, so supported_versions is missing, whether or not the
+    // block could hold it.
+    for extensions in [&[(41, &[0, 0][..])][..], &[]] {
+        let reply = server_hello([1; 32], &[], AES_128, extensions);
+        let error = retried(AES_128).check_server_hello(&reply).err().unwrap();
+        assert_eq!(error.alert(), AlertDescription::MISSING_EXTENSION);
+    }
 
     let again = retry(AES_128, Some(SECP256R1), false);
     assert!(matches!(
