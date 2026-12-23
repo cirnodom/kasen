@@ -474,7 +474,15 @@ impl<'a> Leaf<'a> {
             return Err(MalformedDerError);
         }
         let mut fields = Reader::new(tbs);
-        fields.optional(0xa0)?;
+        // v1 is the default, which DER leaves out (X.690 §11.5).
+        let version = match fields.optional(0xa0)? {
+            None => 1,
+            Some(version) => match Reader::single(version.contents, der::INTEGER)? {
+                [1] => 2,
+                [2] => 3,
+                _ => return Err(MalformedDerError),
+            },
+        };
         fields.expect(der::INTEGER)?;
         // The signature is of the algorithm that the TBSCertificate names
         // (RFC 5280 §4.1.1.2, §4.1.2.3).
@@ -490,11 +498,18 @@ impl<'a> Leaf<'a> {
         }
         fields.expect(der::SEQUENCE)?;
         fields.expect(der::SEQUENCE)?;
-        fields.optional(0x81)?;
-        fields.optional(0x82)?;
+        let issuer_id = fields.optional(0x81)?;
+        let subject_id = fields.optional(0x82)?;
         let before_extensions = &tbs[..tbs.len() - fields.rest().len()];
         let extensions = fields.optional(0xa3)?;
         if !fields.is_empty() {
+            return Err(MalformedDerError);
+        }
+        // Unique identifiers came with v2, and extensions with v3 (RFC 5280
+        // §4.1.2.8, §4.1.2.9).
+        if (issuer_id.is_some() || subject_id.is_some()) && version < 2
+            || extensions.is_some() && version < 3
+        {
             return Err(MalformedDerError);
         }
         let mut kept = Vec::new();
@@ -786,6 +801,57 @@ mod tests {
                 ..Certificate::default()
             };
             assert!(!certificate.is_read(), "{algorithm:02x?}");
+        }
+    }
+
+    #[test]
+    fn the_version_is_one_that_the_fields_allow() {
+        const NO_VERSION: &[u8] = &[];
+        const V1: &[u8] = &[0xa0, 0x03, der::INTEGER, 0x01, 0x00];
+        const V2: &[u8] = &[0xa0, 0x03, der::INTEGER, 0x01, 0x01];
+        const V4: &[u8] = &[0xa0, 0x03, der::INTEGER, 0x01, 0x03];
+        const ISSUER_ID: &[u8] = &[0x81, 0x02, 0x00, 0x51];
+        const SUBJECT_ID: &[u8] = &[0x82, 0x02, 0x00, 0x51];
+        let is_read = |version, unique_ids, extensions| {
+            Certificate {
+                version,
+                unique_ids,
+                extensions,
+                ..Certificate::default()
+            }
+            .is_read()
+        };
+        // The version from which on each set of fields is allowed (RFC 5280
+        // §4.1.2.1).
+        for (unique_ids, extensions, first) in [
+            (&[][..], false, 1),
+            (ISSUER_ID, false, 2),
+            (SUBJECT_ID, false, 2),
+            (&[], true, 3),
+            (ISSUER_ID, true, 3),
+        ] {
+            for (number, version) in [(1, NO_VERSION), (2, V2), (3, V3)] {
+                assert_eq!(
+                    is_read(version, unique_ids, extensions),
+                    number >= first,
+                    "v{number}, {unique_ids:02x?}, {extensions}"
+                );
+            }
+        }
+        for version in [
+            // The default, which DER leaves out (X.690 §11.5).
+            V1,
+            V4,
+            &[0xa0, 0x00],
+            &[0xa0, 0x03, der::INTEGER, 0x01, 0xff],
+            &[0xa0, 0x04, der::INTEGER, 0x02, 0x00, 0x02],
+            &[0xa0, 0x04, der::INTEGER, 0x02, 0x01, 0x02],
+            &[0xa0, 0x03, der::OCTET_STRING, 0x01, 0x02],
+            &[0xa0, 0x05, der::INTEGER, 0x01, 0x02, der::NULL, 0x00],
+        ] {
+            for extensions in [false, true] {
+                assert!(!is_read(version, &[], extensions), "{version:02x?}");
+            }
         }
     }
 }

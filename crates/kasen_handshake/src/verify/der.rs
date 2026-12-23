@@ -1,6 +1,6 @@
 //! A minimal DER reader for the parts of X.509 the verifier reads itself:
-//! the SubjectPublicKeyInfo of a key, and the validity, the extensions and the
-//! form of the signature of a certificate.
+//! the SubjectPublicKeyInfo of a key, and the version, the validity, the extensions
+//! and the form of the signature of a certificate.
 //!
 //! It reads definite-length elements with one-byte tags, which is all DER
 //! that X.509 uses, and keeps every element's exact bytes, so that a
