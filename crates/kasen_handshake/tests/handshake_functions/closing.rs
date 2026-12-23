@@ -55,7 +55,7 @@ fn a_closed_connection_is_not_given_back() {
         &mut wire.client.parameters.connection,
     ] {
         connection.windows = Some([0; 3]);
-        connection.closed = Some(Fault::Closed);
+        connection.close();
     }
     let mut server = pin!(LentCall::<ServerSide, _>::new(ServerRun::new(
         server_handshake!(&endpoints).0,
@@ -98,7 +98,7 @@ fn a_connection_that_closes_while_it_is_held_is_not_given_back_again() {
                 mistake,
                 ServerHandshakeConfigurationError::InitialWindow { .. }
             ));
-            connection.closed = Some(Fault::Closed);
+            connection.close();
         },
     )));
     assert!(matches!(
@@ -127,8 +127,8 @@ fn closing_during_the_handshake_is_a_failure_not_reported_again() {
     )));
     assert!(poll_client!(client, &mut wire).is_pending());
     assert!(poll_server!(server, &mut wire).is_pending());
-    wire.client.parameters.connection.closed = Some(Fault::Closed);
-    wire.server.parameters.connection.closed = Some(Fault::Closed);
+    wire.client.parameters.connection.close();
+    wire.server.parameters.connection.close();
     assert!(matches!(
         poll_client!(client, &mut wire),
         Poll::Ready(ControlFlow::Break(Err(HandshakeError::Transport {
@@ -173,7 +173,7 @@ fn closing_after_the_handshake_is_no_failure() {
     let sent = wire.seen(Sender::Server, HandshakeType::NEW_SESSION_TICKET);
     assert_eq!(sent, 0);
 
-    wire.client.parameters.connection.closed = Some(Fault::Closed);
+    wire.client.parameters.connection.close();
     assert!(matches!(
         poll_client!(client, &mut wire),
         Poll::Ready(ControlFlow::Break(Ok("closed")))

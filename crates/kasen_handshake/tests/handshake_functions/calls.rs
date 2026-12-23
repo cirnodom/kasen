@@ -131,7 +131,7 @@ fn fail<F: Clone + Send + 'static>(
     connection.log.push("fail");
     assert!(connection.closed.is_none(), "the connection is open");
     connection.failures += 1;
-    connection.closed = Some(*error.transport().unwrap_or(&Fault::Closed));
+    connection.close_for(*error.transport().unwrap_or(&Fault::Closed));
     connection.reported = Some(Box::new(error.failure().cloned()));
 }
 

@@ -702,3 +702,30 @@ fn a_ticket_that_is_there_at_the_close_is_no_failure() {
     assert!(holding.answered());
     assert_eq!(wire.server.parameters.connection.failures, 0);
 }
+
+/// A read is not waited for beside the close: the connection wakes the read
+/// itself, which fails.
+#[test]
+fn closing_while_a_message_is_awaited_wakes_the_function() {
+    let endpoints = Endpoints::new();
+    let wakes = Arc::new(Wakes::default());
+    let waker = Waker::from(Arc::clone(&wakes));
+    let mut wire = Wire::new();
+    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+        client_handshake!(&endpoints, "example.com")
+    )));
+    assert!(poll_on!(client, wire.client, &waker).is_pending());
+    assert_eq!(wakes.0.load(SeqCst), 0);
+    // Only the read waits.
+    assert!(wire.client.parameters.connection.close_waker.is_none());
+
+    wire.client.parameters.connection.close();
+    assert_eq!(wakes.0.load(SeqCst), 1);
+    assert!(matches!(
+        poll_on!(client, wire.client, &waker),
+        Poll::Ready(ControlFlow::Break(Err(HandshakeError::Transport {
+            source: Fault::Closed
+        })))
+    ));
+    assert_eq!(wire.client.parameters.connection.failures, 0);
+}

@@ -61,6 +61,9 @@ pub struct ConnectionState {
     pub closed: Option<Fault>,
     /// The task that waits for the close, woken by [`close`](Self::close).
     pub close_waker: Option<Waker>,
+    /// The task that waits to read, woken by [`close`](Self::close). The
+    /// tests put bytes in by hand and poll the task themselves.
+    pub read_waker: Option<Waker>,
     /// How often a handshake function reported a failure.
     pub failures: usize,
     /// The receive windows by level; without them every message fits.
@@ -78,12 +81,17 @@ pub struct ConnectionState {
 }
 
 impl ConnectionState {
-    /// Closes the connection and wakes the task that waits for it.
+    /// Closes the connection.
     pub fn close(&mut self) {
-        self.closed = Some(Fault::Closed);
-        if let Some(waker) = self.close_waker.take() {
-            waker.wake();
-        }
+        self.close_for(Fault::Closed);
+    }
+
+    /// Closes the connection for `fault`, and wakes the tasks that wait for
+    /// the close and for bytes to read.
+    pub fn close_for(&mut self, fault: Fault) {
+        self.closed = Some(fault);
+        let waiting = [self.close_waker.take(), self.read_waker.take()];
+        waiting.into_iter().flatten().for_each(Waker::wake);
     }
 
     /// Ready with the reason once the connection has one to close; keeps the
@@ -263,7 +271,7 @@ impl<P: Parameters> Read for Side<P> {
 
     fn poll_read<'v, Output: BufMut + ?Sized>(
         host: Pin<&mut BorrowedReceiver<'v, Side<P>>>,
-        _: &mut Context<'_>,
+        cx: &mut Context<'_>,
         destination: &mut Output,
     ) -> Poll<Result<Option<ReadSegment<()>>, Fault>>
     where
@@ -273,12 +281,14 @@ impl<P: Parameters> Read for Side<P> {
         if side.parameters.connection().closed.is_some() {
             return Poll::Ready(Err(Fault::Closed));
         }
-        side.input.poll_read(destination).map(|count| {
-            Ok(NonZeroUsize::new(count).map(|count| ReadSegment {
-                count,
-                metadata: (),
-            }))
-        })
+        let Poll::Ready(count) = side.input.poll_read(destination) else {
+            side.parameters.connection().read_waker = Some(cx.waker().clone());
+            return Poll::Pending;
+        };
+        Poll::Ready(Ok(NonZeroUsize::new(count).map(|count| ReadSegment {
+            count,
+            metadata: (),
+        })))
     }
 }
 
@@ -323,7 +333,7 @@ impl<P: Parameters> Write<()> for Side<P> {
         if side.output.current == CryptoLevel::OneRtt {
             // Only a server writes at 1-RTT, a ticket with each call.
             if connection.close_at_ticket {
-                connection.closed = Some(Fault::Closed);
+                connection.close();
                 return Poll::Ready(Err(Fault::Closed));
             }
             connection
