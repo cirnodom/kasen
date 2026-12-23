@@ -259,6 +259,41 @@ fn a_client_hello_without_tls_1_3_fails_with_protocol_version() {
     assert_eq!(alert_of(end), AlertDescription::PROTOCOL_VERSION);
 }
 
+/// A client of an earlier version resumes a session by its legacy_session_id,
+/// which QUIC forbids to one of TLS 1.3 (RFC 9001 §8.4).
+#[test]
+fn the_version_is_judged_before_the_session_id() {
+    let endpoints = Endpoints::new();
+    let connection = connect!(&endpoints, Wire::new(), "example.com", |from,
+                                                                       _,
+                                                                       bytes: &mut Vec<
+        u8,
+    >| {
+        if from == Sender::Client
+            && messages(bytes).first().map(|m| m.0) == Some(HandshakeType::CLIENT_HELLO)
+        {
+            replace(
+                bytes,
+                &[0x00, 0x2b, 0x00, 0x03, 0x02, 0x03, 0x04],
+                &[0x00, 0x2b, 0x00, 0x03, 0x02, 0x03, 0x03],
+            );
+            assert_eq!(bytes[4 + 2 + 32], 0);
+            bytes[4 + 2 + 32] = 1;
+            bytes.insert(4 + 2 + 32 + 1, 0x5a);
+            let len = u32::from_be_bytes([0, bytes[1], bytes[2], bytes[3]]) + 1;
+            bytes[1..4].copy_from_slice(&len.to_be_bytes()[1..]);
+        }
+    });
+    let end = connection.server_end;
+    assert!(matches!(
+        end.as_ref().and_then(|end| end.as_ref().err()?.failure()),
+        Some(ServerAlertError::ClientHelloRequirement {
+            source: ClientHelloRequirementError::UnsupportedVersion
+        })
+    ));
+    assert_eq!(alert_of(end), AlertDescription::PROTOCOL_VERSION);
+}
+
 /// An extension block of 7 bytes is of the syntax (RFC 9846 §4.2.2), so the
 /// ClientHello is judged by what it lacks.
 #[test]

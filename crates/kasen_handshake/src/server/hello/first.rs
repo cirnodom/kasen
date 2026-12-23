@@ -7,6 +7,7 @@
 // documentation above describes them.
 #![allow(missing_docs)]
 
+use super::offers_tls13;
 use crate::{
     alert::{AlertDescription, CallsForAlert},
     crypto_stream::CryptoInput,
@@ -29,7 +30,8 @@ use snafu::Snafu;
 /// [`read_first_client_hello`]: the message as it arrived and the
 /// ClientHello decoded from it.
 ///
-/// Its legacy_session_id is empty, as QUIC requires (RFC 9001 §8.4).
+/// If it offers TLS 1.3, its legacy_session_id is empty, as QUIC requires
+/// (RFC 9001 §8.4). If not, the handshake refuses it by its version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirstClientHello {
     encoded: HandshakeMessage,
@@ -92,9 +94,9 @@ impl CallsForAlert for ReadFirstClientHelloError {
 /// # Errors
 ///
 /// [`HandshakeError::Alert`] when the message cannot be collected or is not
-/// a ClientHello, [`HandshakeError::ProtocolViolation`] when its
-/// legacy_session_id is not empty, and [`HandshakeError::Transport`] with
-/// the failure of the input.
+/// a ClientHello, [`HandshakeError::ProtocolViolation`] when it offers TLS 1.3
+/// and its legacy_session_id is not empty, and [`HandshakeError::Transport`]
+/// with the failure of the input.
 #[call]
 pub async fn read_first_client_hello<W: CryptoInput>(
     host: &mut impl LentAccess<Family = W>,
@@ -109,7 +111,11 @@ pub async fn read_first_client_hello<W: CryptoInput>(
             })?;
     let client_hello = read_client_hello(&mut encoded.encoded().clone())
         .map_err(|source| alert(ReadFirstClientHelloError::ClientHello { source }))?;
-    check_session_id(&client_hello)?;
+    check_received_session_id(&client_hello).map_err(|source| {
+        HandshakeError::ProtocolViolation {
+            source: source.into(),
+        }
+    })?;
     Ok(FirstClientHello {
         encoded,
         client_hello,
@@ -120,12 +126,14 @@ fn alert<F, E>(source: F) -> HandshakeError<F, E> {
     HandshakeError::Alert { source }
 }
 
-/// Checks that a ClientHello does not ask for the middlebox compatibility
-/// mode (RFC 9001 §8.4).
-fn check_session_id<F, E>(hello: &ClientHello<Bytes>) -> Result<(), HandshakeError<F, E>> {
-    LegacySessionIdError::check(*hello.legacy_session_id()).map_err(|source| {
-        HandshakeError::ProtocolViolation {
-            source: source.into(),
-        }
-    })
+/// Checks that a ClientHello as received does not ask for the middlebox
+/// compatibility mode (RFC 9001 §8.4).
+///
+/// One that does not offer TLS 1.3 passes: in earlier versions the field
+/// resumes a session, and the handshake refuses it by its version.
+fn check_received_session_id(hello: &ClientHello<Bytes>) -> Result<(), LegacySessionIdError> {
+    if !offers_tls13(hello) {
+        return Ok(());
+    }
+    LegacySessionIdError::check(*hello.legacy_session_id())
 }

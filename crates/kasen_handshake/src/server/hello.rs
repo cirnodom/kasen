@@ -49,14 +49,10 @@ impl<S> CheckedClientHello<S> {
     /// [`HandshakeError`](crate::handshake::HandshakeError) of a server.
     pub fn check(accepted: AcceptedHello<S>) -> Result<Self, ClientHelloError> {
         let hello = accepted.client_hello();
-        LegacySessionIdError::check(*hello.legacy_session_id())?;
-        let tls13 = hello.extensions().iter().any(|extension| {
-            matches!(extension, ClientHelloExtension::SupportedVersions(versions)
-                if versions.as_slice().contains(&ProtocolVersion::TLS_1_3))
-        });
-        if !tls13 {
+        if !offers_tls13(hello) {
             return Err(ClientHelloRequirementError::UnsupportedVersion.into());
         }
+        LegacySessionIdError::check(*hello.legacy_session_id())?;
         let psk_dhe = match (hello.pre_shared_key(), psk_modes(hello)) {
             (Some(_), None) => {
                 return Err(ClientHelloRequirementError::MissingPskKeyExchangeModes.into());
@@ -151,6 +147,14 @@ impl<S> CheckedClientHello<S> {
             .map(|schemes| schemes.as_slice())
             .ok_or(MissingSignatureAlgorithmsError)
     }
+}
+
+/// Whether a ClientHello offers TLS 1.3.
+fn offers_tls13(hello: &ClientHello<Bytes>) -> bool {
+    hello.extensions().iter().any(|extension| {
+        matches!(extension, ClientHelloExtension::SupportedVersions(versions)
+            if versions.as_slice().contains(&ProtocolVersion::TLS_1_3))
+    })
 }
 
 /// The `psk_key_exchange_modes` of a ClientHello.

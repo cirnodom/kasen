@@ -114,12 +114,6 @@ fn field_rules() {
         ));
         assert_eq!(error.alert(), AlertDescription::ILLEGAL_PARAMETER);
     }
-
-    let error = read(&client_hello(&extension(42, &[]))).unwrap_err();
-    assert!(matches!(
-        error,
-        ReadClientHelloError::ExtensionsLength { .. }
-    ));
 }
 
 #[test]
@@ -301,18 +295,28 @@ fn a_hello_of_an_earlier_version_is_a_protocol_version_error() {
     ));
     assert_eq!(error.alert(), AlertDescription::PROTOCOL_VERSION);
 
-    // A hello before extensions ends after legacy_compression_methods
-    // (RFC 9846 Appendix E.2).
-    let body = client_hello_body(&[], &[0x13, 0x01], &[0], &[]);
-    let error = read(&message(1, &body[..body.len() - 2])).unwrap_err();
-    assert!(matches!(error, ReadClientHelloError::ExtensionsAbsent));
-    assert_eq!(error.alert(), AlertDescription::PROTOCOL_VERSION);
-
-    // Such a hello may offer more compression methods than null.
-    let body = client_hello_body(&[], &[0x13, 0x01], &[1, 0], &[]);
-    let error = read(&message(1, &body[..body.len() - 2])).unwrap_err();
-    assert!(matches!(error, ReadClientHelloError::ExtensionsAbsent));
-    assert_eq!(error.alert(), AlertDescription::PROTOCOL_VERSION);
+    // Without supported_versions the hello is of TLS 1.2 or earlier, whatever
+    // of TLS 1.3 it does not follow (RFC 9846 §4.2.2, Appendix E.2). It may
+    // offer more compression methods than null.
+    let short = extension(0x7777, &[]);
+    let long = concat(&[&extension(10, &[0x00, 0x02, 0x00, 0x1d]), &short]);
+    for compression in [&[0][..], &[1, 0]] {
+        // Without a block it ends after legacy_compression_methods.
+        let body = client_hello_body(&[], &[0x13, 0x01], compression, &[]);
+        let mut hellos = vec![message(1, &body[..body.len() - 2])];
+        for block in [&[][..], &short, &long] {
+            let body = client_hello_body(&[], &[0x13, 0x01], compression, block);
+            hellos.push(message(1, &body));
+        }
+        for hello in hellos {
+            let error = read(&hello).unwrap_err();
+            assert!(
+                matches!(error, ReadClientHelloError::SupportedVersionsAbsent),
+                "{hello:?}: {error:?}"
+            );
+            assert_eq!(error.alert(), AlertDescription::PROTOCOL_VERSION);
+        }
+    }
 }
 
 /// A block of 7 bytes, the shortest a ClientHello may have (RFC 9846
@@ -327,11 +331,4 @@ fn an_extension_block_may_be_7_bytes() {
     let mut output = Vec::new();
     write_client_hello(&mut output, &hello);
     assert_eq!(output, bytes);
-
-    let error = read(&client_hello(&extension(0x7777, &[0; 2]))).unwrap_err();
-    assert!(matches!(
-        error,
-        ReadClientHelloError::ExtensionsLength { .. }
-    ));
-    assert_eq!(error.alert(), AlertDescription::DECODE_ERROR);
 }

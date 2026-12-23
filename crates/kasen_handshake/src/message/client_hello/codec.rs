@@ -59,16 +59,15 @@ fn read_client_hello_body<S: Buf + SplitTo>(
     let cipher_suites = read_code_point_list::<CipherSuite, _>(src).context(CipherSuitesSnafu)?;
     let mut compression = read_bounded_vector(src, Width::U8, 1..=Width::U8.max())
         .context(CompressionMethodsSnafu)?;
-    // A ClientHello of an earlier version, which may offer other
-    // compression methods, has no extension block (Appendix E.2).
+    // The version is settled before the rules of TLS 1.3 apply (RFC 9846
+    // §4.2.2, Appendix E.2). A ClientHello of an earlier version may end
+    // here, have a block too short to hold supported_versions, or offer other
+    // compression methods.
     if !src.has_remaining() {
-        return ExtensionsAbsentSnafu.fail();
-    }
-    if compression.remaining() != 1 || compression.get_u8() != 0 {
-        return CompressionMethodsNotNullSnafu.fail();
+        return SupportedVersionsAbsentSnafu.fail();
     }
     let block = read_extension_block(src).context(ExtensionsSnafu)?;
-    LengthOutOfRangeError::check(block.remaining(), BLOCK).context(ExtensionsLengthSnafu)?;
+    let block_len = block.remaining();
     let mut block = BlockReader::new(block);
     let mut extensions = Vec::new();
     while let Some((extension_type, mut data)) = block.next().context(ExtensionsSnafu)? {
@@ -94,6 +93,16 @@ fn read_client_hello_body<S: Buf + SplitTo>(
             return Err(ReadClientHelloError::ExtensionExcess { extension, source });
         }
         extensions.push(extension);
+    }
+    if !extensions
+        .iter()
+        .any(|extension| matches!(extension, ClientHelloExtension::SupportedVersions(_)))
+    {
+        return SupportedVersionsAbsentSnafu.fail();
+    }
+    LengthOutOfRangeError::check(block_len, BLOCK).context(ExtensionsLengthSnafu)?;
+    if compression.remaining() != 1 || compression.get_u8() != 0 {
+        return CompressionMethodsNotNullSnafu.fail();
     }
     Ok(ClientHello {
         legacy_version,
@@ -219,11 +228,10 @@ pub enum ReadClientHelloError {
     /// (RFC 9846 §4.2.2).
     #[snafu(display("ClientHello legacy_compression_methods is not the null method"))]
     CompressionMethodsNotNull,
-    /// No extension block follows legacy_compression_methods: the
-    /// ClientHello is of a TLS version before 1.3 (RFC 9846 §4.2.2,
-    /// Appendix E.2).
-    #[snafu(display("ClientHello has no extensions"))]
-    ExtensionsAbsent,
+    /// There is no `supported_versions`, or no extension block at all: the
+    /// ClientHello is of TLS 1.2 or earlier (RFC 9846 §4.2.2, Appendix E.2).
+    #[snafu(display("ClientHello has no supported_versions"))]
+    SupportedVersionsAbsent,
     /// The extension block could not be read, or a type appears twice.
     #[snafu(display("ClientHello extensions read failed"))]
     Extensions {
@@ -325,7 +333,7 @@ impl ReadClientHelloError {
     /// The alert the failure calls for.
     ///
     /// protocol_version for a legacy_version other than TLS 1.2 and
-    /// without extensions (RFC 9846 §4.2.2, Appendix E.2);
+    /// without `supported_versions` (RFC 9846 §4.2.2, Appendix E.2);
     /// illegal_parameter for compression methods other than the null
     /// method and for `pre_shared_key` before another extension
     /// (§4.2.2, §4.3.11), for a type that appears twice and for the rules
@@ -334,7 +342,7 @@ impl ReadClientHelloError {
     pub fn alert(&self) -> AlertDescription {
         match self {
             Self::Header { source } => source.alert(),
-            Self::LegacyVersionNotTls12 { .. } | Self::ExtensionsAbsent => {
+            Self::LegacyVersionNotTls12 { .. } | Self::SupportedVersionsAbsent => {
                 AlertDescription::PROTOCOL_VERSION
             }
             Self::CompressionMethodsNotNull | Self::PreSharedKeyNotLast => {
