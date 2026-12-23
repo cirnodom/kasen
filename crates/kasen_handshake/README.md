@@ -35,9 +35,7 @@ library that has 64-bit atomics.
   consults, such as the choice of parameters and what a ClientHello
   offers, with implementations for plain Web connections; each role's
   handshake as one function, [`server::handshake`](fn@server::handshake)
-  and [`client::handshake`](fn@client::handshake), and as an engine of
-  steps, [`server::engine`] and [`client::engine`]; and the checks both
-  make.
+  and [`client::handshake`](fn@client::handshake); and the checks each makes.
 - [`handshake`]: what the two functions share: what they ask of the host,
   and how a handshake ends and fails.
 - [`crypto_stream`]: the CRYPTO streams a handshake reads and writes at
@@ -103,7 +101,10 @@ Before anything is read or written, the function checks what the host set up:
 whether the receive windows hold the longest message the limits allow, whether
 the first ClientHello can still be had, and whether there is something to
 offer. A mistake gives the connection and the configuration back. Every later
-failure closes the connection, unless it has closed already.
+failure closes the connection, unless it has closed already. A server holds back
+the client's 1-RTT secret until it has verified the client's Finished, and
+admits 0-RTT only when the handshake, the connection and its ticket policy all
+agree.
 
 While a function waits for a service outside the connection, such as a
 signature or the verification of a certificate, it also waits for the
@@ -116,24 +117,8 @@ The functions are written with public items alone: the messages, the checks in
 [`client::checks`], and the key schedule those lead to. A handshake that needs
 another order is a function of the application's own over the same items.
 
-## Handshake engines
-
-The handshake engines of a server and of a client run in steps. A trait for
-each role, which the engine's start state implements, gives the steps: each
-step takes the state before it by value and returns the traffic secrets or the
-completion of the handshake, with its exporter, together with the state of the
-next step. Each step is also a `nitori_call` operation for every implementation
-of the trait.
-
-The states own the backend and the role's capabilities. A step reads and writes
-the CRYPTO bytes of the current encryption level through one access the
-connection lends on every poll, and asks the connection for transport
-parameters through synchronous methods. A server holds back the client's 1-RTT
-secret until it has verified the client's Finished, and admits 0-RTT only when
-the handshake, the connection and its ticket policy all agree.
-
-Neither the functions nor the engines yet open encrypted ClientHello layers or
-authenticate clients with certificates.
+The functions do not yet open encrypted ClientHello layers or authenticate
+clients with certificates.
 
 ## Shared state
 

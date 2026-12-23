@@ -1,5 +1,5 @@
 //! CRYPTO streams and transport parameters in memory, as the receiver a
-//! handshake engine's steps are lent: a buffer per level for what a side
+//! handshake function is lent: a buffer per level for what a side
 //! receives and for what it sends.
 
 use bytes::{Buf, BufMut, Bytes};

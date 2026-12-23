@@ -3,11 +3,11 @@
 //! waits.
 
 use crate::{
+    calls::{ClientHandshake, Connect, Serve, ServerHandshake},
     common::{
         pki::{self, verifier},
         streams::{ClientSide, Fault, ServerSide, TicketOutcome},
     },
-    steps::{ClientHandshake, ClientSteps, ServerHandshake, ServerSteps},
     suite::{
         Connection, Endpoints, Sender, Wire, h3, messages, offering, run, sni_targets, unchanged,
     },
@@ -428,11 +428,11 @@ macro_rules! run_to_the_held_server {
     ($server:ident, $wire:ident, $endpoints:expr, $holding:expr, $host:expr) => {
         // Both sides are of the same endpoints: the expression runs once.
         let endpoints: &Endpoints = $endpoints;
-        let mut $server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+        let mut $server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
             held_server!(endpoints, $holding),
             MessageLimits::default(),
         )));
-        let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+        let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(
             client_handshake!(endpoints, $host)
         )));
         let mut $wire = Wire::new();
@@ -545,10 +545,10 @@ fn closing_while_a_ticket_is_sealed_is_no_failure() {
 macro_rules! run_to_the_held_client {
     ($client:ident, $wire:ident, $endpoints:expr, $holding:expr, $host:expr, $change:expr) => {
         let endpoints: &Endpoints = $endpoints;
-        let mut $client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
-            held_client!(endpoints, $holding, $host)
-        )));
-        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+        let mut $client = pin!(LentCall::<ClientSide, _>::new(Connect::new(held_client!(
+            endpoints, $holding, $host
+        ))));
+        let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
             server_handshake!(endpoints),
             MessageLimits::default(),
         )));
@@ -712,7 +712,7 @@ fn closing_while_a_message_is_awaited_wakes_the_function() {
     let wakes = Arc::new(Wakes::default());
     let waker = Waker::from(Arc::clone(&wakes));
     let mut wire = Wire::new();
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(
         client_handshake!(&endpoints, "example.com")
     )));
     assert!(poll_on!(client, wire.client, &waker).is_pending());

@@ -1,21 +1,21 @@
 //! Logging the secrets of a handshake for debugging tools
 //!
-//! A [`KeyLog`] receives every TLS 1.3 secret the handshake engine derives,
+//! A [`KeyLog`] receives every TLS 1.3 secret a handshake derives,
 //! with the client_random of the connection, so that a packet analyzer can
 //! decrypt the connection's packets. The labels are those of the NSS
 //! SSLKEYLOGFILE format, where each line is a label, the client_random and
 //! the secret, both in hexadecimal. 1-RTT secrets after a key update are not
 //! logged; a tool derives them from the `_0` secrets.
 //!
-//! Logging discloses all traffic of the connection. The engines log nothing
-//! unless the host gives them a key log other than `()`, and this crate
+//! Logging discloses all traffic of the connection. A handshake logs nothing
+//! unless the host gives it a key log other than `()`, and this crate
 //! reads no environment variables: writing a file and any locking are the
 //! implementation's.
 
 use crate::message::HelloRandom;
 use alloc::sync::Arc;
 
-/// Receives the secrets of a handshake as the engine derives them.
+/// Receives the secrets of a handshake as they are derived.
 pub trait KeyLog {
     /// Records `secret` under `label` for the connection whose ClientHello
     /// carried `client_random`.

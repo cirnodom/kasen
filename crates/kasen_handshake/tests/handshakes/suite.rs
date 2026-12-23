@@ -1,8 +1,9 @@
-//! The tests of the handshake, on the calls the test crate names `steps`:
-//! the engines' steps or the handshake functions.
+//! The tests of the handshake, on the calls that run the functions the test
+//! crate names `under_test`.
 
-use crate::{common, steps};
+use crate::{calls, common};
 use bytes::Bytes;
+use calls::{ClientHandshake, Connect, Serve, ServeFrom, ServerHandshake};
 use common::{
     now,
     pki::{self, leaf_key, verifier},
@@ -95,7 +96,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use steps::{ClientHandshake, ClientSteps, ServerHandshake, ServerSteps, ServerStepsFrom};
 
 /// Who sent bytes on their way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,8 +323,8 @@ pub(crate) fn offering(
     .unwrap()
 }
 
-type ServerEvent = steps::ServerEvent<AwsLcBackend, &'static str>;
-type ClientEvent = steps::ClientEvent<AwsLcBackend>;
+type ServerEvent = calls::ServerEvent<AwsLcBackend, &'static str>;
+type ClientEvent = calls::ClientEvent<AwsLcBackend>;
 
 /// The events and final values of one connection between the endpoints.
 pub(crate) struct Connection<SF, CF> {
@@ -417,11 +417,11 @@ macro_rules! connect {
         let mut wire: Wire = $wire;
         let server = server_handshake!(endpoints);
         let client = client_handshake!(endpoints, $host);
-        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+        let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
             server,
             MessageLimits::default()
         )));
-        let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+        let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
         let run = run(
             &mut wire,
             |wire| poll_server!(server, wire),
@@ -654,7 +654,6 @@ mod certificate_context;
 mod early_data_parameters;
 mod failures;
 mod full_handshake;
-mod handshake_steps;
 mod hostile_client;
 mod key_schedule;
 mod layers_state;

@@ -122,9 +122,7 @@ fn alert<F, E>(source: F) -> HandshakeError<F, E> {
 
 /// Checks that a ClientHello does not ask for the middlebox compatibility
 /// mode (RFC 9001 §8.4).
-pub(crate) fn check_session_id<F, E>(
-    hello: &ClientHello<Bytes>,
-) -> Result<(), HandshakeError<F, E>> {
+fn check_session_id<F, E>(hello: &ClientHello<Bytes>) -> Result<(), HandshakeError<F, E>> {
     LegacySessionIdError::check(*hello.legacy_session_id()).map_err(|source| {
         HandshakeError::ProtocolViolation {
             source: source.into(),

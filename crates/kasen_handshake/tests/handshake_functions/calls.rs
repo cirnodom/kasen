@@ -1,12 +1,9 @@
-//! The handshake functions as the calls of [`steps`](crate::common::steps):
-//! the same names, taking the same arguments and yielding the same events, so
-//! that the tests of the engines also run on the functions. The crate names
-//! the functions `under_test`.
+//! The handshake functions as calls that yield what each function hands its
+//! connection, in that order. The crate names the functions `under_test`.
 //!
 //! The connection in memory records what a function hands over; the call
 //! yields it at the next poll.
 
-pub use crate::common::steps::{ClientEvent, ServerEvent};
 use crate::common::streams::{
     ClientSide, ConnectionState, Fault, Parameters, ServerSide, Side, TicketOutcome, index,
 };
@@ -62,6 +59,28 @@ use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
 };
+
+/// What the server's function hands over, in this order.
+pub enum ServerEvent<C: TlsCrypto, T> {
+    /// The Handshake keys, after the ServerHello.
+    ServerHelloWritten(ServerHelloWritten<T>),
+    /// The 1-RTT key to send with, after the server's Finished.
+    ServerFinishedWritten(OneRttSendTrafficSecret),
+    /// The completion, after the client's Finished.
+    Completed(ServerHandshakeCompleted<C, T>),
+}
+
+/// What the client's function hands over, in this order.
+pub enum ClientEvent<C: TlsCrypto> {
+    /// The 0-RTT key, after a ClientHello that offers 0-RTT.
+    EarlyDataOffered(EarlyDataOffered),
+    /// The Handshake keys, after the ServerHello.
+    ServerHelloRead(ServerHelloRead),
+    /// What EncryptedExtensions said, with the completion.
+    EncryptedExtensionsRead(EncryptedExtensionsRead),
+    /// The 1-RTT keys, the exporter and the server's identity.
+    ServerFinishedRead(ServerFinishedRead<C>),
+}
 
 /// The view of a side.
 type View<'a, 'v, W> = Pin<&'a mut <W as ReceiverFamily>::ReceiverView<'v>>;
@@ -261,8 +280,7 @@ where
     }
 }
 
-/// 0-RTT was rejected, which the engine's steps return as the retry or with
-/// EncryptedExtensions.
+/// 0-RTT was rejected, by a HelloRetryRequest or by EncryptedExtensions.
 pub struct EarlyDataRejected;
 
 impl<C, F> ClientConnection<C, F> for ClientSide
@@ -364,8 +382,7 @@ where
     }
 }
 
-/// The configuration of the server's function, built as
-/// [`kasen_handshake::server::engine::ServerHandshake`].
+/// The configuration of the server's function, built from its parts.
 pub struct ServerHandshake<B, N, K, L, S, P, Q, Z, G>(
     pub ServerHandshakeConfiguration<B, N, K, L, S, P, Q, Z, G, (), ()>,
 );
@@ -401,8 +418,7 @@ impl<B, N, K, L, S, P, Q, Z, G> ServerHandshake<B, N, K, L, S, P, Q, Z, G> {
     }
 }
 
-/// The configuration of the client's function, built as
-/// [`kasen_handshake::client::engine::ClientHandshake`].
+/// The configuration of the client's function, built from its parts.
 pub struct ClientHandshake<B, F, K, V, P, Z, G>(
     pub ClientHandshakeConfiguration<B, F, K, V, P, Z, G, ()>,
 );
@@ -709,7 +725,7 @@ type ServerCall<B, N, K, L, S, P, Q, Z, G, O> = ServerRun<
     >,
 >;
 
-/// A call with the name and the arguments of one of the engine's.
+/// A call that runs the server's function from a [`ServerHandshake`].
 macro_rules! server_call {
     (
         $(#[$doc:meta])* $name:ident, $observer:ty,
@@ -752,7 +768,7 @@ macro_rules! server_call {
 
 server_call! {
     /// Runs the server's function, which reads the first ClientHello.
-    ServerSteps, (),
+    Serve, (),
     |tls, limits: MessageLimits| {
         let mut config = tls.0;
         config.settings.limits = limits;
@@ -762,7 +778,7 @@ server_call! {
 
 server_call! {
     /// Runs the server's function from a first ClientHello read before.
-    ServerStepsFrom, (),
+    ServeFrom, (),
     |tls, first: FirstClientHello| {
         let start = ServerStart {
             first: Some(FirstMessage::Read(first)),
@@ -774,7 +790,7 @@ server_call! {
 
 server_call! {
     /// Runs the server's function and records what happens to each ticket.
-    ServerStepsCollectingTicketOutcomes, RecordTickets,
+    ServeRecordingTickets, RecordTickets,
     |tls, limits: MessageLimits, outcomes: Arc<Mutex<Vec<TicketOutcome>>>| {
         let config = tls.0;
         let config = ServerHandshakeConfiguration {
@@ -804,10 +820,10 @@ server_call! {
 
 /// Runs the client's function; it ends only when it fails, as nothing closes
 /// the connection after the handshake.
-pub struct ClientSteps;
+pub struct Connect;
 
 #[allow(clippy::new_ret_no_self, clippy::type_complexity)]
-impl ClientSteps {
+impl Connect {
     pub fn new<B, F, K, V, P, Z, G>(
         tls: ClientHandshake<B, F, K, V, P, Z, G>,
     ) -> ClientRun<

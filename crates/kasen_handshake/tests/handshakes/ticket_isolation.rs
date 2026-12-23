@@ -17,11 +17,11 @@ fn stored_ticket_detaches_from_received_encrypted_extensions_and_completed_slice
     let mut wire = Wire::new();
     let server = server_handshake!(&endpoints);
     let client = client_handshake!(&endpoints, "example.com");
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let run = run(
         &mut wire,
         |wire| poll_server!(server, wire),

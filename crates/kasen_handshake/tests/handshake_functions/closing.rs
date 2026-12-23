@@ -1,11 +1,11 @@
 //! How the functions end when the connection closes.
 
 use crate::{
+    calls::{ClientHandshake, ClientRun, Serve, ServerHandshake, ServerRun, ServerStart},
     common::{
         pki::{self, verifier},
         streams::{ClientSide, ConnectionState, Fault, ServerSide},
     },
-    steps::{ClientHandshake, ClientRun, ServerHandshake, ServerRun, ServerStart, ServerSteps},
     suite::{Endpoints, Sender, Wire, agreed, h3, run, sni_targets, unchanged},
 };
 use bytes::Bytes;
@@ -123,7 +123,7 @@ fn closing_during_the_handshake_is_a_failure_not_reported_again() {
         no_mistake,
         || (),
     )));
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server_handshake!(&endpoints),
         MessageLimits::default(),
     )));
@@ -159,7 +159,7 @@ fn closing_after_the_handshake_is_no_failure() {
         no_mistake,
         || "closed",
     )));
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server_handshake!(&endpoints),
         MessageLimits::default(),
     )));

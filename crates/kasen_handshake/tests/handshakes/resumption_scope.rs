@@ -1,5 +1,5 @@
-//! Tests for transport-agnostic `ResumptionScope` isolation on both server
-//! and client handshake engines.
+//! Tests for transport-agnostic `ResumptionScope` isolation on both the server
+//! and the client.
 
 use super::*;
 use kasen_handshake::client::ticket::ClientTicketStore as _;
@@ -147,7 +147,7 @@ fn server_binds_newly_issued_tickets_to_negotiated_resumption_scope() {
 }
 
 #[test]
-fn client_engine_reads_and_stores_tickets_under_separate_scopes() {
+fn the_client_reads_and_stores_tickets_under_separate_scopes() {
     let endpoints = Endpoints::new();
     let target = ServerTarget::from_host_name("example.com").unwrap();
 

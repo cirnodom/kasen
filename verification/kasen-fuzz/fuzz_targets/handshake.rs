@@ -1,4 +1,4 @@
-//! A client's and a server's handshake engines run against each other over
+//! A client's and a server's handshake functions run against each other over
 //! CRYPTO streams in memory, while the input edits the messages on the way:
 //! changes, truncations, deletions, repetitions, reorderings and
 //! insertions.
@@ -33,8 +33,8 @@
 //! - whenever both sides complete, they also agree on the 1-RTT secrets and
 //!   the exporter.
 //!
-//! The receivers, the certificate and the steps are those of the crate's
-//! integration tests.
+//! The receivers, the certificate and the calls that run the functions are
+//! those of the crate's integration tests.
 #![no_main]
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 
@@ -42,11 +42,20 @@
 #[path = "../../../crates/kasen_handshake/tests/common/mod.rs"]
 mod common;
 
+/// The functions under test.
+mod under_test {
+    pub use kasen_handshake::{client::handshake as client, server::handshake as server};
+}
+
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../../crates/kasen_handshake/tests/handshake_functions/calls.rs"]
+mod calls;
+
 use bytes::Bytes;
+use calls::{ClientEvent, ClientHandshake, Connect, Serve, ServerEvent, ServerHandshake};
 use common::{
     now,
     pki::{self, verifier},
-    steps::{ClientEvent, ClientSteps, ServerEvent, ServerSteps},
     streams::{
         ClientParameters, ClientSide, Incoming, LEVELS, Outgoing, ServerParameters, ServerSide,
         index,
@@ -63,7 +72,6 @@ use kasen_handshake::{
     client::{
         ServerTarget,
         checks::encrypted_extensions::EarlyDataOutcome,
-        engine::ClientHandshake,
         handshake::{ClientHandshakeSettings, ServerFinishedRead},
         identity::NoClientCertificate,
         offering::PreferenceOffering,
@@ -76,7 +84,6 @@ use kasen_handshake::{
     schedule::ExporterLabel,
     server::{
         choice::{GroupPreference, PreferenceTable},
-        engine::ServerHandshake,
         handshake::{ServerHandshakeCompleted, ServerHandshakeSettings},
         identity::CertifiedKey,
         layers::PassThroughLayers,
@@ -396,11 +403,11 @@ fn connect(
         Some(ProtocolNameList::new(vec![h3()]).unwrap()),
         ClientHandshakeSettings::default(),
     );
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
 
     let mut wire = Wire::new(early_data);
     let mut network = Network::new(edits);
@@ -470,7 +477,12 @@ fn connect(
             "the client's Finished"
         );
     }
-    early_secrets(&network, &server_events, &client_events);
+    early_secrets(
+        &network,
+        &server_events,
+        &client_events,
+        &wire.client.parameters.connection.log,
+    );
     let resumed = match (server_completed, client_completed) {
         (Some(server), Some(client)) => {
             agree(server, client, &server_events);
@@ -527,12 +539,16 @@ fn early_data_of(client_events: &[ClientEvent<AwsLcBackend>]) -> (bool, Option<E
     (offered, outcome)
 }
 
-/// The Handshake and 0-RTT secrets, which the engines do not use on the
-/// messages they pass, so that a handshake completes even if they differ.
+/// The Handshake and 0-RTT secrets, which the functions do not use on the
+/// messages they pass, so that a handshake completes even if they differ, and
+/// the server's answer to 0-RTT. The client hands over what
+/// EncryptedExtensions said only with its completion, but stops 0-RTT that
+/// they reject at once, which `client_log` records.
 fn early_secrets(
     network: &Network<'_>,
     server_events: &[ServerEvent<AwsLcBackend, &'static str>],
     client_events: &[ClientEvent<AwsLcBackend>],
+    client_log: &[&str],
 ) {
     let written = server_events.iter().find_map(|event| match event {
         ServerEvent::ServerHelloWritten(written) => Some(written),
@@ -552,6 +568,17 @@ fn early_secrets(
         }
         if !offered {
             assert_eq!(outcome, EarlyDataOutcome::NotOffered);
+        }
+    }
+    if offered && network.arrived(SERVER, CryptoLevel::Handshake) {
+        let rejected = client_log.contains(&"reject early data");
+        if rejected {
+            assert!(written.zero_rtt.is_none(), "0-RTT rejected by one side");
+        }
+        // The client has read EncryptedExtensions once it has the server's
+        // transport parameters.
+        if client_log.contains(&"peer") && written.zero_rtt.is_none() {
+            assert!(rejected, "a rejection of 0-RTT not acted on");
         }
     }
     // The 0-RTT secret comes of the ClientHello, the Handshake secrets of

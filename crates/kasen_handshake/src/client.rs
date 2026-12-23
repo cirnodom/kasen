@@ -10,8 +10,8 @@
 //! [`handshake`](fn@handshake) runs the whole handshake with these
 //! capabilities and a certificate verifier from [`verify`](crate::verify);
 //! the module [`handshake`](mod@handshake) has what it takes and asks for.
-//! [`engine`] is the same handshake as separate steps, and [`checks`] has the
-//! checks both make, for a handshake written outside the crate.
+//! [`checks`] has the checks it makes, for a handshake written outside the
+//! crate.
 //!
 //! A client connects to a [`ServerTarget`]; the capabilities answer per
 //! target.
@@ -21,7 +21,6 @@ use rustls_pki_types::DnsName;
 use snafu::Snafu;
 
 pub mod checks;
-pub mod engine;
 pub mod handshake;
 pub mod identity;
 pub mod offering;

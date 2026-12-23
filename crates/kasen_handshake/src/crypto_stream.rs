@@ -15,7 +15,7 @@
 
 use core::pin::Pin;
 use nitori_call::capability;
-use nitori_io::{Read, Write, calls::WriteAllError, error::WriteZeroError};
+use nitori_io::{Read, Write};
 
 /// An encryption level that carries CRYPTO frames: Initial, Handshake or
 /// 1-RTT. 0-RTT packets carry none (RFC 9000 §12.4).
@@ -67,13 +67,4 @@ pub trait CryptoOutput: Write<(), Report = ()> {
     fn move_output_to<'v>(view: Pin<&mut Self::ReceiverView<'v>>, level: CryptoLevel)
     where
         Self: 'v;
-}
-
-/// Splits a failure to write into the sink that stopped and the receiver's
-/// own failure.
-pub(crate) fn split_write<E>(error: WriteAllError<E>) -> Result<WriteZeroError, E> {
-    match error {
-        WriteAllError::WriteZero { source } => Ok(source),
-        WriteAllError::Receiver { source, .. } => Err(source),
-    }
 }

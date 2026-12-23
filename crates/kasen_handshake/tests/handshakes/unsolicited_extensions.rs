@@ -166,11 +166,11 @@ fn server_hello_with_pre_shared_key_after_retry_hash_switch_fails_with_unsupport
         ServerHandshakeSettings::default(),
     );
     let client = client_handshake!(&endpoints, "example.com");
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let run = run(
         &mut wire,
@@ -409,7 +409,7 @@ fn hello_retry_request_with_cookie_is_allowed_and_completes() {
     let mut wire = Wire::new();
     let mut server = CookieRetryServer::Start;
     let client = client_handshake!(&endpoints, "example.com");
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let run = run(
         &mut wire,
         |wire| server.poll(wire),
@@ -469,11 +469,11 @@ fn encrypted_extensions_with_unsolicited_alpn_fails_with_unsupported_extension()
         None,
         ClientHandshakeSettings::default(),
     );
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let run = run(
         &mut wire,
@@ -695,7 +695,7 @@ fn server_certificate_with_solicited_sct_succeeds() {
         Some(ProtocolNameList::new(vec![h3()]).unwrap()),
         ClientHandshakeSettings::default(),
     );
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let res = run(
         &mut wire,
         |wire| server.poll(wire),

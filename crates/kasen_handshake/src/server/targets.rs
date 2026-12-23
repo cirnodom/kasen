@@ -188,7 +188,7 @@ impl<T: Clone> TargetSelection for SniTargets<T> {
 /// hands over whatever the ClientHello.
 ///
 /// Its application protocol must be one the client offers, in the first
-/// ClientHello and in a second one after a HelloRetryRequest; the engine
+/// ClientHello and in a second one after a HelloRetryRequest; the handshake
 /// checks it (RFC 7301 §3.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreselectedTarget<T> {

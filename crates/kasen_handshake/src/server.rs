@@ -20,9 +20,9 @@
 //!
 //! [`handshake`](fn@handshake) runs the whole handshake with these
 //! capabilities; the module [`handshake`](mod@handshake) has what it takes
-//! and asks for. [`engine`] is the same handshake as separate steps.
+//! and asks for.
 //!
-//! The checks they make are also public, for a handshake written outside the
+//! The checks it makes are also public, for a handshake written outside the
 //! crate: [`hello`], [`selection`] and [`resumption`], most of them giving a
 //! value the next step requires,
 //! [`RemainingResumption`](ticket::RemainingResumption) for the lifetime of
@@ -52,7 +52,6 @@
 //!   that remains since the authentication, which resuming does not renew.
 
 pub mod choice;
-pub mod engine;
 pub mod handshake;
 pub mod hello;
 pub mod identity;

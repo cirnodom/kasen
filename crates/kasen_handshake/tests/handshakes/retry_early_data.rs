@@ -116,11 +116,11 @@ fn early_data_accepted_after_a_retry_fails_with_unsupported_extension() {
         ServerHandshakeSettings::default(),
     );
     let client = client_handshake!(&endpoints, "example.com");
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     // The Initial messages, in order: ClientHello, HelloRetryRequest,
     // ClientHello, ServerHello.

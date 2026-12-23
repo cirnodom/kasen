@@ -2,7 +2,6 @@
 //! the replies that no server of this crate sends, and what a handshake run
 //! does not show (a ticket store that expires tickets hides a kept ticket of
 //! lifetime zero).
-#![feature(impl_trait_in_assoc_type, yield_expr)]
 
 mod common;
 

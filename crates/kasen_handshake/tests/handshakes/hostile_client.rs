@@ -1,4 +1,4 @@
-//! Client bytes written by hand: inputs the client's engine does not send.
+//! Client bytes written by hand: inputs the client does not send.
 //!
 //! Each case is for one security check of the server, and fails without it.
 
@@ -375,7 +375,7 @@ fn drive(case: Case) -> Result<Outcome, Refused> {
             })
         }};
     }
-    go!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    go!(LentCall::<ServerSide, _>::new(Serve::new(
         server!(ServerHandshake),
         MessageLimits::default()
     )))
@@ -633,11 +633,11 @@ fn another_message_instead_of_finished_is_rejected_from_its_header() {
     for (message_type, length) in [(11u8, 1000u32), (11, 0), (15, 1)] {
         let endpoints = Endpoints::new();
         let mut wire = Wire::new();
-        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+        let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
             server_handshake!(&endpoints),
             MessageLimits::default()
         )));
-        let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+        let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(
             client_handshake!(&endpoints, "example.com")
         )));
         let mut end = None;

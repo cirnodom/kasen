@@ -1,6 +1,6 @@
 //! Tests for `ZeroRttOnceTicketTable` full-table policies (`Skip` vs
-//! `EvictOldest`) and per-ticket non-fatal reporting via the engine's
-//! `write_next_ticket` or the function's observer.
+//! `EvictOldest`) and per-ticket non-fatal reporting to the
+//! observer.
 
 use super::*;
 use common::streams::TicketOutcome;
@@ -42,8 +42,8 @@ type TestClientHandshake = ClientHandshake<
 >;
 
 type TestConnection = Connection<
-    Result<(), steps::ServerFailed<TestServerHandshake, ServerSide>>,
-    Result<!, steps::ClientFailed<TestClientHandshake, ClientSide>>,
+    Result<(), calls::ServerFailed<TestServerHandshake, ServerSide>>,
+    Result<!, calls::ClientFailed<TestClientHandshake, ClientSide>>,
 >;
 
 fn connect_observing_tickets(endpoints: &Endpoints) -> (TestConnection, Vec<TicketOutcome>) {
@@ -51,13 +51,9 @@ fn connect_observing_tickets(endpoints: &Endpoints) -> (TestConnection, Vec<Tick
     let server = server_handshake!(endpoints);
     let client = client_handshake!(endpoints, "example.com");
     let mut server = pin!(LentCall::<ServerSide, _>::new(
-        steps::ServerStepsCollectingTicketOutcomes::new(
-            server,
-            MessageLimits::default(),
-            Arc::clone(&outcomes),
-        )
+        calls::ServeRecordingTickets::new(server, MessageLimits::default(), Arc::clone(&outcomes),)
     ));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let res = run(
         &mut wire,
@@ -283,13 +279,9 @@ fn multi_ticket_random_failure_reports_failed_then_advances_to_issue_next_slot()
     let client = client_handshake!(&endpoints, "example.com");
     let outcomes = Arc::new(Mutex::new(Vec::new()));
     let mut server = pin!(LentCall::<ServerSide, _>::new(
-        steps::ServerStepsCollectingTicketOutcomes::new(
-            server,
-            MessageLimits::default(),
-            Arc::clone(&outcomes),
-        )
+        calls::ServeRecordingTickets::new(server, MessageLimits::default(), Arc::clone(&outcomes),)
     ));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let res = run(
         &mut wire,

@@ -25,7 +25,6 @@ use snafu::Snafu;
 
 mod first;
 
-pub(crate) use first::check_session_id;
 pub use first::*;
 
 /// A ClientHello a server may continue with: its legacy_session_id is empty

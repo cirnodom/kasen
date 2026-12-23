@@ -73,7 +73,7 @@ code_point! {
 
 /// A failure that ends a handshake with an alert, which it names.
 ///
-/// The handshake engines take the failures of their capabilities, such as
+/// The handshake functions take the failures of the host's capabilities, such as
 /// target selection or certificate verification, as sources, and close with
 /// the alert each calls for.
 pub trait CallsForAlert {

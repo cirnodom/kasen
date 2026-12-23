@@ -1,18 +1,20 @@
-//! The handshake, on the calls the test crate names `steps`, against rustls's QUIC connections, in memory: the
-//! server's engine against `rustls::quic::ClientConnection`, the client's
-//! engine against `rustls::quic::ServerConnection`.
+//! The handshake functions the test crate names `under_test` against
+//! rustls's QUIC connections, in memory: the server's against
+//! `rustls::quic::ClientConnection`, the client's against
+//! `rustls::quic::ServerConnection`.
 //!
 //! What one side writes at a level moves to the other side at the same
 //! level. rustls logs its secrets through a `KeyLog`; the tests check that
-//! the engine hands over the same traffic secrets and logs the same secrets,
+//! the function hands over the same traffic secrets and logs the same secrets,
 //! with the same client_random, through its own key log, that both exporters
 //! export the same bytes, and that both sides agree on the application
 //! protocol and on each other's transport parameters. The server presents
 //! the Ed25519 certificate for example.com of `common::pki`, which both
 //! clients trust through its root.
 
-use crate::{common, steps};
+use crate::{calls, common};
 use bytes::Bytes;
+use calls::{ClientHandshake, Connect, Serve, ServerHandshake};
 use common::{
     now,
     pki::{self, leaf_key, verifier},
@@ -46,7 +48,7 @@ use kasen_handshake::{
     clock::ManualClock,
     crypto_stream::CryptoLevel,
     extension::alpn::{ProtocolName, ProtocolNameList},
-    key_log::{KeyLog as EngineKeyLog, KeyLogLabel},
+    key_log::{KeyLog as KasenKeyLog, KeyLogLabel},
     message::{HelloRandom, MessageLimits, new_session_ticket::TicketLifetime},
     schedule::ExporterLabel,
     server::{
@@ -79,7 +81,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use steps::{ClientHandshake, ClientSteps, ServerHandshake, ServerSteps};
 
 const SERVER_PARAMETERS: &[u8] = b"server parameters";
 const CLIENT_PARAMETERS: &[u8] = b"client parameters";
@@ -105,8 +106,8 @@ impl KeyLog for Secrets {
     }
 }
 
-/// The engine under test logs into the same kind of record.
-impl EngineKeyLog for Secrets {
+/// The function under test logs into the same kind of record.
+impl KasenKeyLog for Secrets {
     fn log(&self, label: KeyLogLabel, client_random: &HelloRandom, secret: &[u8]) {
         KeyLog::log(self, label.as_str(), &client_random.0, secret);
     }
@@ -133,10 +134,10 @@ impl Logged {
         assert_eq!(secret.as_bytes(), logged.as_slice(), "{label}");
     }
 
-    /// Checks that the engine logged the five secrets of every handshake,
+    /// Checks that the function logged the five secrets of every handshake,
     /// and the early one exactly when `early`, each as rustls logged it,
     /// with the same client_random.
-    fn check_engine(&self, rustls: &Logged, early: bool) {
+    fn check_function(&self, rustls: &Logged, early: bool) {
         let mut labels = vec![
             "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
             "SERVER_HANDSHAKE_TRAFFIC_SECRET",
@@ -149,8 +150,8 @@ impl Logged {
         }
         assert_eq!(self.0.len(), labels.len(), "{:?}", self.0.keys());
         for label in labels {
-            let engine = self.0.get(label).unwrap_or_else(|| panic!("no {label}"));
-            assert_eq!(Some(engine), rustls.0.get(label), "{label}");
+            let ours = self.0.get(label).unwrap_or_else(|| panic!("no {label}"));
+            assert_eq!(Some(ours), rustls.0.get(label), "{label}");
         }
     }
 }
@@ -171,8 +172,8 @@ impl Peer {
         }
     }
 
-    /// Gives rustls what the engine wrote, level by level, and moves what
-    /// rustls writes to the engine's input; whether anything moved.
+    /// Gives rustls what the function wrote, level by level, and moves what
+    /// rustls writes to the function's input; whether anything moved.
     ///
     /// What rustls writes is taken after each level it reads: write_hs
     /// hands out a key change only after the bytes queued before it, so
@@ -259,8 +260,8 @@ impl Peer {
     }
 }
 
-/// Polls the engine until it waits, then lets `peer` take and give bytes,
-/// until neither moves; the events and how the engine ended, if it did.
+/// Polls the function until it waits, then lets `peer` take and give bytes,
+/// until neither moves; the events and how the function ended, if it did.
 fn run<E, F, P>(
     peer: &mut Peer,
     side: &mut Side<P>,
@@ -297,12 +298,12 @@ fn provider(
     Arc::new(provider)
 }
 
-mod server_engine {
-    //! The server's engine against a rustls client.
+mod server {
+    //! The server's function against a rustls client.
 
     use super::*;
 
-    type Event = steps::ServerEvent<AwsLcBackend, &'static str>;
+    type Event = calls::ServerEvent<AwsLcBackend, &'static str>;
 
     /// What the server keeps across connections.
     struct Server {
@@ -355,7 +356,7 @@ mod server_engine {
         (Arc::new(config), secrets)
     }
 
-    /// One connection between the server's engine and a rustls client.
+    /// One connection between the server's function and a rustls client.
     struct Connection {
         events: Vec<Event>,
         end: Option<Result<(), String>>,
@@ -369,7 +370,7 @@ mod server_engine {
         targets.insert("example.com", "web", vec![h3()]);
         let identity = CertifiedKey::new(vec![Bytes::from(pki::leaf())], pki::key(2)).unwrap();
         let key_log = Arc::new(Secrets::default());
-        let engine = ServerHandshake::new(
+        let handshake = ServerHandshake::new(
             AwsLcBackend,
             PreferenceTable::new(
                 vec![
@@ -388,8 +389,8 @@ mod server_engine {
             Arc::clone(&key_log),
             ServerHandshakeSettings::default(),
         );
-        let mut call = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
-            engine,
+        let mut call = pin!(LentCall::<ServerSide, _>::new(Serve::new(
+            handshake,
             MessageLimits::default()
         )));
         let mut peer = Peer::new(
@@ -461,7 +462,7 @@ mod server_engine {
         if let Some(zero_rtt) = zero_rtt {
             logged.check("CLIENT_EARLY_TRAFFIC_SECRET", &zero_rtt.0);
         }
-        connection.logged.check_engine(logged, zero_rtt.is_some());
+        connection.logged.check_function(logged, zero_rtt.is_some());
         let label = ExporterLabel::new(EXPORTER_LABEL).unwrap();
         connection.peer.check_agreed(
             |context| {
@@ -527,12 +528,12 @@ mod server_engine {
     }
 }
 
-mod client_engine {
-    //! The client's engine against a rustls server.
+mod client {
+    //! The client's function against a rustls server.
 
     use super::*;
 
-    type Event = steps::ClientEvent<AwsLcBackend>;
+    type Event = calls::ClientEvent<AwsLcBackend>;
 
     /// What the client keeps across connections.
     struct Client {
@@ -600,7 +601,7 @@ mod client_engine {
         (Arc::new(config), secrets)
     }
 
-    /// One connection between the client's engine and a rustls server.
+    /// One connection between the client's function and a rustls server.
     struct Connection {
         events: Vec<Event>,
         end: Option<Result<!, String>>,
@@ -611,7 +612,7 @@ mod client_engine {
 
     fn connect(client: &Client, server: &Arc<ServerConfig>) -> Connection {
         let key_log = Arc::new(Secrets::default());
-        let engine = ClientHandshake::new(
+        let handshake = ClientHandshake::new(
             AwsLcBackend,
             PreferenceOffering::<MutexSynchronization, RandomState>::new(
                 vec![
@@ -631,7 +632,7 @@ mod client_engine {
             Some(ProtocolNameList::new(vec![h3()]).unwrap()),
             ClientHandshakeSettings::default(),
         );
-        let mut call = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(engine)));
+        let mut call = pin!(LentCall::<ClientSide, _>::new(Connect::new(handshake)));
         let mut peer = Peer::new(
             quic::ServerConnection::new(
                 Arc::clone(server),
@@ -686,7 +687,7 @@ mod client_engine {
             early_offered = true;
             events = rest;
         }
-        connection.logged.check_engine(logged, early_offered);
+        connection.logged.check_function(logged, early_offered);
         let [
             Event::ServerHelloRead(ServerHelloRead {
                 aead,

@@ -136,11 +136,11 @@ fn run_resumption_with_tampered_ee(
         Some(ProtocolNameList::new(client_protocols).unwrap()),
         ClientHandshakeSettings::default(),
     );
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let mut initial = Vec::new();
     let out = run(

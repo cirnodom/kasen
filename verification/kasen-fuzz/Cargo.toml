@@ -44,8 +44,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "handshake_engine"
-path = "fuzz_targets/handshake_engine.rs"
+name = "handshake"
+path = "fuzz_targets/handshake.rs"
 test = false
 doc = false
 bench = false

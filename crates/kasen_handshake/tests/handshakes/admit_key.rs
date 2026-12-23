@@ -343,8 +343,8 @@ type PolicyServerHandshake<C> = ServerHandshake<
 >;
 
 type PolicyRunResult<C> = (
-    Option<Result<(), steps::ServerFailed<PolicyServerHandshake<C>, ServerSide>>>,
-    Vec<steps::ServerEvent<C, &'static str>>,
+    Option<Result<(), calls::ServerFailed<PolicyServerHandshake<C>, ServerSide>>>,
+    Vec<calls::ServerEvent<C, &'static str>>,
 );
 
 fn run_with_policy<C: TlsCrypto + Clone + Send + 'static>(
@@ -374,11 +374,11 @@ fn run_with_policy<C: TlsCrypto + Clone + Send + 'static>(
         ServerHandshakeSettings::default(),
     );
     let client = client_handshake!(endpoints, "example.com");
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let res = run(
         &mut wire,
@@ -440,7 +440,7 @@ fn admit_early_data_closure_skips_hashing_when_not_called() {
     assert!(matches!(end1, Some(Ok(()))));
     assert!(events1.iter().any(|e| matches!(
         e,
-        steps::ServerEvent::ServerHelloWritten(ServerHelloWritten {
+        calls::ServerEvent::ServerHelloWritten(ServerHelloWritten {
             zero_rtt: Some(_),
             ..
         })
@@ -465,7 +465,7 @@ fn admit_early_data_closure_skips_hashing_when_not_called() {
     assert!(matches!(end2, Some(Ok(()))));
     assert!(events2.iter().any(|e| matches!(
         e,
-        steps::ServerEvent::ServerHelloWritten(ServerHelloWritten {
+        calls::ServerEvent::ServerHelloWritten(ServerHelloWritten {
             zero_rtt: Some(_),
             ..
         })
@@ -537,9 +537,9 @@ fn client_hello_key_covers_only_authenticated_prefix_excluding_binders() {
         .client_tickets
         .store(&target, &scope, ticket_stored);
 
-    // Produce a 0-RTT ClientHello from the client engine.
+    // Produce a 0-RTT ClientHello from the client.
     let mut client_wire = Wire::new();
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(
         client_handshake!(&endpoints, "example.com")
     )));
     let mut cside = pin!(Pin::new(&mut client_wire.client).view());
@@ -581,11 +581,11 @@ fn client_hello_key_covers_only_authenticated_prefix_excluding_binders() {
             (),
             ServerHandshakeSettings::default(),
         );
-        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+        let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
             server,
             MessageLimits::default()
         )));
-        let Poll::Ready(ControlFlow::Continue(steps::ServerEvent::ServerHelloWritten(written))) =
+        let Poll::Ready(ControlFlow::Continue(calls::ServerEvent::ServerHelloWritten(written))) =
             poll_server!(server, &mut wire)
         else {
             panic!("the ServerHello is not written");

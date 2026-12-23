@@ -10,7 +10,7 @@
 //! [`NoClientCertificate`] presents none. What it presents is of a type
 //! with no values (`!`), so the handshake always sends an empty Certificate.
 //!
-//! Currently, [`ClientHandshake`](crate::client::engine::ClientHandshake) only
+//! Currently, [`client::handshake`](fn@crate::client::handshake) only
 //! supports selectors with `Presented = !`: when the server sends a
 //! CertificateRequest, it always sends an empty Certificate and never sends a
 //! client CertificateVerify. This trait reserves the extension point for
@@ -22,7 +22,7 @@ use bytes::Bytes;
 /// How a client decides what it presents when the server asks for a
 /// certificate.
 ///
-/// The current handshake engine only supports `Presented = !` (such as
+/// The handshake function only supports `Presented = !` (such as
 /// [`NoClientCertificate`]), so receiving a `CertificateRequest` always yields
 /// an empty `Certificate` without a client `CertificateVerify`.
 pub trait ClientCertificateSelection {

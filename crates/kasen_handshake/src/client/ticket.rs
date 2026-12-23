@@ -27,7 +27,7 @@ use time::UtcDateTime;
 
 /// A ticket a client received, with what it needs to resume with it.
 ///
-/// The client engine stores independent copies of `ticket`,
+/// A client's handshake stores independent copies of `ticket`,
 /// `application_protocol` and `transport_parameters` rather than slices of
 /// the received handshake message buffers.
 pub struct StoredTicket {

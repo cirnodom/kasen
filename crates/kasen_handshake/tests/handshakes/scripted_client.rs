@@ -6,9 +6,9 @@ use kasen_handshake::message::certificate_verify::codec::read_certificate_verify
 use nitori_crypto::SignatureVerify as _;
 
 /// A client written out with a key schedule of its own, for a ClientHello the
-/// client engine does not send: one that may leave out
+/// client does not send: one that may leave out
 /// psk_key_exchange_modes. It offers one suite, one group and Ed25519,
-/// verifies the server as the engine does and writes its Finished; what
+/// verifies the server as the client does and writes its Finished; what
 /// the server sends after that stays on the wire.
 struct ScriptedClient {
     psk_modes: bool,
@@ -160,7 +160,7 @@ fn a_client_that_does_not_name_psk_dhe_ke_gets_no_tickets() {
     for (psk_modes, tickets) in [(true, 2), (false, 0)] {
         let endpoints = Endpoints::new();
         let mut wire = Wire::new();
-        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+        let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
             server_handshake!(&endpoints),
             MessageLimits::default()
         )));
@@ -198,7 +198,7 @@ fn bytes_after_the_clients_finished_fail_through_the_connection() {
     for psk_modes in [true, false] {
         let endpoints = Endpoints::new();
         let mut wire = Wire::new();
-        let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+        let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
             server_handshake!(&endpoints),
             MessageLimits::default()
         )));

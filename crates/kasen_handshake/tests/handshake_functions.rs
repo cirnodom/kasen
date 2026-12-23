@@ -1,6 +1,6 @@
-//! The tests of `handshake_engines.rs` and of `rustls_peers.rs` on the
-//! handshake functions, and tests of what the functions alone do: they check
-//! the host's configuration, report failures and outlive the handshake.
+//! The handshake functions, with each other and with rustls: the handshakes
+//! they make, and how they check the host's configuration, report failures
+//! and outlive the handshake.
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 
 mod common;
@@ -11,12 +11,12 @@ mod under_test {
 }
 
 #[path = "handshake_functions/calls.rs"]
-mod steps;
+mod calls;
 
 #[path = "rustls_peers/suite.rs"]
 mod rustls_peers;
 #[macro_use]
-#[path = "handshake_engines/suite.rs"]
+#[path = "handshakes/suite.rs"]
 mod suite;
 
 // After the macros of `suite`, which these use.

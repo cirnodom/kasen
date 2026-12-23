@@ -2,13 +2,13 @@
 //! and what they give back; and the configuration for the selected protocol.
 
 use crate::{
+    calls::{
+        ClientHandshake, ClientRun, Connect, Recording, Serve, ServerHandshake, ServerRun,
+        ServerStart,
+    },
     common::{
         pki::{self, verifier},
         streams::{ClientSide, ConnectionState, Fault, LEVELS, ServerSide},
-    },
-    steps::{
-        ClientHandshake, ClientRun, ClientSteps, Recording, ServerHandshake, ServerRun,
-        ServerStart, ServerSteps,
     },
     suite::{
         Connection, Endpoints, Sender, Wire, agreed, h3, offering, run, sni_targets, unchanged,
@@ -144,7 +144,7 @@ fn a_server_gives_the_connection_back_until_its_windows_suffice() {
             }
         },
     );
-    let client = ClientSteps::new(client_handshake!(&endpoints, "example.com"));
+    let client = Connect::new(client_handshake!(&endpoints, "example.com"));
     let run = run_both!(&mut wire, server, client);
     assert!(matches!(run.server_end, Some(Ok(()))));
     agreed(&run.server_events, &run.client_events);
@@ -176,7 +176,7 @@ fn a_server_goes_on_with_a_corrected_configuration() {
             config.settings.limits.client_hello = MessageLimit::new(4096).unwrap();
         },
     );
-    let client = ClientSteps::new(client_handshake!(&endpoints, "example.com"));
+    let client = Connect::new(client_handshake!(&endpoints, "example.com"));
     let run = run_both!(&mut wire, server, client);
     assert!(matches!(run.server_end, Some(Ok(()))));
 }
@@ -202,7 +202,7 @@ fn a_first_message_read_before_does_not_spare_the_initial_window() {
     endpoints.offering = offering(&[NamedGroup::SECP256R1]);
     endpoints.group_preference = GroupPreference::TableOrder;
     let mut wire = Wire::new();
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(
         client_handshake!(&endpoints, "example.com")
     )));
     assert!(poll_client!(client, &mut wire).is_pending());
@@ -247,7 +247,7 @@ fn a_first_message_read_before_does_not_spare_the_initial_window() {
 fn a_first_message_read_elsewhere_is_a_mistake_until_it_is_there() {
     let endpoints = Endpoints::new();
     let mut wire = Wire::new();
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(
         client_handshake!(&endpoints, "example.com")
     )));
     assert!(poll_client!(client, &mut wire).is_pending());
@@ -326,7 +326,7 @@ fn a_client_gives_the_connection_back_until_its_configuration_is_right() {
         },
         || panic!("the connection closed"),
     );
-    let server = ServerSteps::new(server_handshake!(&endpoints), MessageLimits::default());
+    let server = Serve::new(server_handshake!(&endpoints), MessageLimits::default());
     let run = run_both!(&mut wire, server, client);
     assert!(agreed(&run.server_events, &run.client_events).resumed);
     assert_eq!(
@@ -553,7 +553,7 @@ fn a_protocol_configuration_may_refuse() {
         no_mistake,
     );
     let mut wire = Wire::new();
-    let run = run_both!(&mut wire, server, ClientSteps::new(config));
+    let run = run_both!(&mut wire, server, Connect::new(config));
     assert!(matches!(
         run.server_end,
         Some(Err(HandshakeError::Transport {

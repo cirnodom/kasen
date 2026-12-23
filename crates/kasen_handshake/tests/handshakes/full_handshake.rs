@@ -26,18 +26,16 @@ fn the_shared_capabilities_of_the_mutex_family_are_send_and_sync() {
 }
 
 #[test]
-fn the_calls_of_both_engines_are_send() {
+fn the_calls_of_both_sides_are_send() {
     fn assert_send<T: Send>(_: &T) {}
     let endpoints = Endpoints::new();
-    let server = LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let server = LentCall::<ServerSide, _>::new(Serve::new(
         server_handshake!(&endpoints),
         MessageLimits::default(),
     ));
     assert_send(&server);
-    let client = LentCall::<ClientSide, _>::new(ClientSteps::new(client_handshake!(
-        &endpoints,
-        "example.com"
-    )));
+    let client =
+        LentCall::<ClientSide, _>::new(Connect::new(client_handshake!(&endpoints, "example.com")));
     assert_send(&client);
 }
 
@@ -145,12 +143,12 @@ impl HelloLayers for RecordingLayers {
 }
 
 #[test]
-fn a_deciding_server_hands_its_openings_to_the_engine_across_a_retry() {
+fn a_deciding_server_hands_its_openings_to_the_function_across_a_retry() {
     let mut endpoints = Endpoints::new();
     endpoints.offering = offering(&[NamedGroup::SECP256R1]);
     endpoints.group_preference = GroupPreference::TableOrder;
     let mut wire = Wire::new();
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(
         client_handshake!(&endpoints, "example.com")
     )));
     let mut poll_client = |wire: &mut Wire| {
@@ -163,7 +161,7 @@ fn a_deciding_server_hands_its_openings_to_the_engine_across_a_retry() {
     assert!(wire.deliver(&mut unchanged));
 
     // The server reads the first ClientHello, opens it and selects its
-    // target before it builds the engine.
+    // target before it calls the function.
     let mut read = pin!(LentCall::<ServerSide, _>::new(ReadFirstClientHello::new(
         MessageLimits::default()
     )));
@@ -184,8 +182,8 @@ fn a_deciding_server_hands_its_openings_to_the_engine_across_a_retry() {
         PreselectedTarget::new(selected)
     );
     fn assert_send<T: Send>(_: &T) {}
-    let server = LentCall::<ServerSide, _>::new(ServerStepsFrom::new(server, first.clone()));
-    // The layers are shared across the engine's waits, and stay `Send`.
+    let server = LentCall::<ServerSide, _>::new(ServeFrom::new(server, first.clone()));
+    // The layers are shared across the function's waits, and stay `Send`.
     assert_send(&server);
     let mut server = pin!(server);
     let run = run(

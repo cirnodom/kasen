@@ -1,11 +1,11 @@
 //! The security checks of a client's handshake, as separate items.
 //!
 //! A handshake function, [`client::handshake`](fn@crate::client::handshake)
-//! or one written outside this crate, or the engine's steps, sends and
-//! receives the messages; the items here decide whether what was received may
-//! be used. Each takes what an earlier one returned:
-//! the states have private fields and only the checks construct them, so
-//! what a step needs cannot be had without running the check.
+//! or one written outside this crate, sends and receives the messages; the
+//! items here decide whether what was received may be used. Each takes what
+//! an earlier one returned: the states have private fields and only the
+//! checks construct them, so what a step needs cannot be had without running
+//! the check.
 //!
 //! ```text
 //! client_hello ─▶ SentClientHello ── check_reply ─┬▶ AcceptedServerHello

@@ -156,3 +156,6 @@ impl CheckedNewSessionTicket {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

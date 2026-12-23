@@ -3,7 +3,6 @@
 //!
 //! The binary counts the largest allocation of each thread, so that a test
 //! sees what a read allocated before its body arrived.
-#![feature(impl_trait_in_assoc_type, yield_expr)]
 
 mod common;
 

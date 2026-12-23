@@ -1,5 +1,5 @@
 //! Tests for `AcceptedHello<S>` carrying custom layer state across a
-//! HelloRetryRequest in the server handshake engine.
+//! HelloRetryRequest in the server's handshake.
 
 use super::*;
 
@@ -47,11 +47,11 @@ fn hello_layers_carry_custom_state_across_hello_retry_request() {
     };
     let server = server_handshake!(&endpoints, layers, sni_targets(&endpoints));
     let client = client_handshake!(&endpoints, "example.com");
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let res = run(
         &mut wire,

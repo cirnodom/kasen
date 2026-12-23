@@ -1,5 +1,5 @@
 //! Tests for bounded continuous resumption lifetime (`max_resumption_lifetime`)
-//! across both server and client engines.
+//! on both the server and the client.
 
 use super::*;
 use kasen_handshake::client::ticket::ClientTicketStore as _;
@@ -62,8 +62,8 @@ type TestClientHandshake = ClientHandshake<
 >;
 
 type TestConnection = Connection<
-    Result<(), steps::ServerFailed<TestServerHandshake, ServerSide>>,
-    Result<!, steps::ClientFailed<TestClientHandshake, ClientSide>>,
+    Result<(), calls::ServerFailed<TestServerHandshake, ServerSide>>,
+    Result<!, calls::ClientFailed<TestClientHandshake, ClientSide>>,
 >;
 
 fn connect_with_settings(
@@ -95,11 +95,11 @@ fn connect_with_settings(
         settings,
     );
     let client = client_handshake!(endpoints, "example.com");
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let run = run(
         &mut wire,
@@ -242,7 +242,7 @@ fn unlimited_max_resumption_lifetime_allows_continuous_resumption_past_seven_day
 }
 
 #[test]
-fn engine_clamps_custom_ticket_policy_lifetime_to_remaining_resumption_window() {
+fn the_server_clamps_custom_ticket_policy_lifetime_to_remaining_resumption_window() {
     use core::future::{Ready, ready};
     use kasen_handshake::{
         extension::pre_shared_key::{OfferedPsks, PskIndex},
@@ -335,11 +335,11 @@ fn engine_clamps_custom_ticket_policy_lifetime_to_remaining_resumption_window() 
         settings,
     );
     let client = client_handshake!(&endpoints, "example.com");
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let res = run(
         &mut wire,
@@ -531,11 +531,11 @@ fn write_next_ticket_skips_zero_lifetime_slot_and_issues_subsequent_valid_slot()
         settings,
     );
     let client = client_handshake!(&endpoints, "example.com");
-    let mut server = pin!(LentCall::<ServerSide, _>::new(ServerSteps::new(
+    let mut server = pin!(LentCall::<ServerSide, _>::new(Serve::new(
         server,
         MessageLimits::default()
     )));
-    let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+    let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
     let mut wire = Wire::new();
     let res = run(
         &mut wire,

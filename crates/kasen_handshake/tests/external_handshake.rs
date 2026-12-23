@@ -21,12 +21,12 @@ mod under_test {
 }
 
 #[path = "handshake_functions/calls.rs"]
-mod steps;
+mod calls;
 
 #[path = "rustls_peers/suite.rs"]
 mod rustls_peers;
 #[macro_use]
-#[path = "handshake_engines/suite.rs"]
+#[path = "handshakes/suite.rs"]
 mod suite;
 
 // After the macros of `suite`, which these use.

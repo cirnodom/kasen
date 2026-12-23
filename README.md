@@ -1,6 +1,6 @@
 # kasen
 
-The handshake engine for Open Gensokyo Network, administratively supported by Starspun Works. It currently provides TLS 1.3 handshake messages and extensions, a key schedule, and the handshakes of both sides as functions and as engines of steps. The current APIs are experimental and are not stable production APIs, and the packages are not published.
+The TLS 1.3 handshake for Open Gensokyo Network, administratively supported by Starspun Works. It currently provides TLS 1.3 handshake messages and extensions, a key schedule, and the handshakes of both sides as functions. The current APIs are experimental and are not stable production APIs, and the packages are not published.
 
 Source: [opengensokyonet/kasen](https://github.com/opengensokyonet/kasen).
 
@@ -42,19 +42,19 @@ For local development, an ignored `.cargo/config.toml` may patch `snafu`, `snafu
 
 ## Fuzzing
 
-The separate [verification/kasen-fuzz](verification/kasen-fuzz) workspace exercises the public APIs of `kasen_handshake` with cargo-fuzz and libFuzzer. The `handshake_message` target collects handshake messages from a stream that arrives in pieces and compares each message or failure, and the octets taken, with an independent decoding of the four-octet header under the message limits; it also bounds the allocations by what has arrived. The `messages` target reads arbitrary content as each handshake message and checks that the readers accept exactly what an independent check of the RFC 9846 encoding rules accepts, reject the rest with the alert of a rule they break, and that what is accepted writes back to the same octets and is accepted by the message's constructor. The `certificate_verification` target compares SubjectPublicKeyInfo and log key reading with a reference DER reading, and edits a real certificate chain with embedded SCTs: an edited certificate does not verify, the CT policy accepts only the precertificate the logs signed, followed by its signature algorithm and a signature alone, and names and times outside the certificate and the log list are refused. The `handshake_engine` target runs the client's and the server's engines against each other, with HelloRetryRequest, resumption and 0-RTT, while the input changes, truncates, deletes, repeats, reorders and inserts messages; no side completes unless the handshake octets it depends on arrived unchanged, and an untouched handshake completes with the same secrets on both sides. That target and the certificate target use the helpers and test data of the crate's tests.
+The separate [verification/kasen-fuzz](verification/kasen-fuzz) workspace exercises the public APIs of `kasen_handshake` with cargo-fuzz and libFuzzer. The `handshake_message` target collects handshake messages from a stream that arrives in pieces and compares each message or failure, and the octets taken, with an independent decoding of the four-octet header under the message limits; it also bounds the allocations by what has arrived. The `messages` target reads arbitrary content as each handshake message and checks that the readers accept exactly what an independent check of the RFC 9846 encoding rules accepts, reject the rest with the alert of a rule they break, and that what is accepted writes back to the same octets and is accepted by the message's constructor. The `certificate_verification` target compares SubjectPublicKeyInfo and log key reading with a reference DER reading, and edits a real certificate chain with embedded SCTs: an edited certificate does not verify, the CT policy accepts only the precertificate the logs signed, followed by its signature algorithm and a signature alone, and names and times outside the certificate and the log list are refused. The `handshake` target runs the client's and the server's handshake functions against each other, with HelloRetryRequest, resumption and 0-RTT, while the input changes, truncates, deletes, repeats, reorders and inserts messages; no side completes unless the handshake octets it depends on arrived unchanged, and an untouched handshake completes with the same secrets on both sides. That target and the certificate target use the helpers and test data of the crate's tests.
 
 Cargo generates the verification workspace's lockfile locally. With cargo-fuzz installed, run from the repository root. Use a writable corpus directory first so the checked-in seeds remain available for repeat runs.
 
 ```sh
 fuzz_dir=verification/kasen-fuzz
-for target in handshake_message messages certificate_verification handshake_engine; do
+for target in handshake_message messages certificate_verification handshake; do
     mkdir -p "$fuzz_dir/corpus/$target"
     cargo fuzz run --fuzz-dir "$fuzz_dir" "$target" "$fuzz_dir/corpus/$target" "$fuzz_dir/seeds/$target" -- -max_total_time=60
 done
 ```
 
-To replay a saved input, pass its file path after the target, for example `cargo fuzz run --fuzz-dir verification/kasen-fuzz messages verification/kasen-fuzz/seeds/messages/ch-rfc8448`. The handshake engines draw fresh random values on each run, so an input of `handshake_engine` that depends on the value of a changed octet may not replay exactly.
+To replay a saved input, pass its file path after the target, for example `cargo fuzz run --fuzz-dir verification/kasen-fuzz messages verification/kasen-fuzz/seeds/messages/ch-rfc8448`. The handshakes draw fresh random values on each run, so an input of `handshake` that depends on the value of a changed octet may not replay exactly.
 
 ## License
 

@@ -27,7 +27,7 @@ pub struct CertificateRequest<C> {
 /// An extension of a CertificateRequest.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum CertificateRequestExtension<C> {
-    /// `server_name` (RFC 9261 §4), which the handshake engines ignore.
+    /// `server_name` (RFC 9261 §4), which a client's handshake ignores.
     ServerName(ServerName<C>),
     /// `signature_algorithms`.
     SignatureAlgorithms(CodePointList<SignatureScheme>),

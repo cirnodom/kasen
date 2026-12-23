@@ -17,12 +17,12 @@ use kasen_handshake::{
 };
 
 /// Runs one connection of a server with `$backend`, `$tickets` and
-/// `$settings`, by the call `$steps` with the arguments `$argument` after the
+/// `$settings`, by the call `$call` with the arguments `$argument` after the
 /// limits; the tickets it wrote.
 macro_rules! tickets_of {
     (
         $endpoints:expr, $backend:expr, $tickets:expr, $settings:expr,
-        $steps:ident $(, $argument:expr)*
+        $call:ident $(, $argument:expr)*
     ) => {{
         let endpoints: &Endpoints = $endpoints;
         let server = ServerHandshake::new(
@@ -41,13 +41,13 @@ macro_rules! tickets_of {
             (),
             $settings,
         );
-        let mut server = pin!(LentCall::<ServerSide, _>::new(steps::$steps::new(
+        let mut server = pin!(LentCall::<ServerSide, _>::new(calls::$call::new(
             server,
             MessageLimits::default()
             $(, $argument)*
         )));
         let client = client_handshake!(endpoints, "example.com");
-        let mut client = pin!(LentCall::<ClientSide, _>::new(ClientSteps::new(client)));
+        let mut client = pin!(LentCall::<ClientSide, _>::new(Connect::new(client)));
         let mut written = Vec::new();
         let run = run(
             &mut Wire::new(),
@@ -90,7 +90,7 @@ fn each_ticket_has_its_own_nonce_and_a_fresh_age_add() {
         backend.clone(),
         endpoints.server_tickets.clone(),
         ServerHandshakeSettings::default(),
-        ServerSteps
+        Serve
     );
     let [first, second] = &tickets[..] else {
         panic!("two tickets")
@@ -113,7 +113,7 @@ fn a_ticket_without_an_age_add_is_skipped_and_reported() {
         backend.clone(),
         endpoints.server_tickets.clone(),
         ServerHandshakeSettings::default(),
-        ServerStepsCollectingTicketOutcomes,
+        ServeRecordingTickets,
         Arc::clone(&outcomes)
     );
     assert_eq!(tickets.len(), 1);
@@ -203,7 +203,7 @@ fn slow_tickets(limit: u64, seconds: &'static [u64]) -> (Vec<u32>, usize) {
             max_resumption_lifetime: Some(Duration::from_secs(limit)),
             ..Default::default()
         },
-        ServerSteps
+        Serve
     );
     let lifetimes = tickets
         .iter()
